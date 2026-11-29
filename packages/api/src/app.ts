@@ -7,6 +7,7 @@ import {
   requestOrigin,
   toResponse,
   type AppEnv,
+  type AiBinding,
   type Mailer,
 } from "@avhomes/core";
 import { getDb, type Db } from "@avhomes/db";
@@ -114,6 +115,7 @@ import { healthRoutes } from "./health";
 import { awaitingCloseRoutes } from "./awaiting-close";
 import { tutorialsRoutes } from "./tutorials";
 import { developerNotifier, notificationsRoutes } from "./notifications";
+import { getWorkerBindings } from "./worker-env";
 
 /**
  * The composition root.
@@ -152,6 +154,8 @@ export interface AppDeps {
    */
   mailer?: Mailer;
   storage?: StoragePort;
+  /** Workers AI binding, or a lazy resolver for request-scoped Worker bindings. */
+  ai?: AiBinding | (() => AiBinding | undefined);
 }
 
 /**
@@ -268,6 +272,9 @@ export function createApp(deps: AppDeps = {}): Hono<AppEnv> {
         ? async () => deps.db as Db
         : async () => getDb(databaseConfig());
 
+  const resolveAi = (): AiBinding | undefined =>
+    typeof deps.ai === "function" ? deps.ai() : (deps.ai ?? getWorkerBindings()?.AI);
+
   /* The Hostinger mailbox chosen in Settings when a key is set, else the Resend
      environment. Reads settings at send time, never at construction. */
   const mailer = deps.mailer ?? appMailer(resolveDb, { onFailure: announceMailFailure });
@@ -371,6 +378,7 @@ export function createApp(deps: AppDeps = {}): Hono<AppEnv> {
   app.use("*", async (c, next) => {
     const id = randomUUID();
     c.set("requestId", id);
+    c.set("ai", resolveAi());
     await next();
     c.res.headers.set("x-request-id", id);
   });

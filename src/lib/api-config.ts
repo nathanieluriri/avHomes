@@ -32,6 +32,7 @@
  * authentication is the point of a preview.
  */
 export function apiBase(): string {
+  if (process.env.AVHOMES_SITE_ORIGIN) return process.env.AVHOMES_SITE_ORIGIN;
   if (process.env.VERCEL_ENV === "production" && process.env.VERCEL_PROJECT_PRODUCTION_URL) {
     return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
   }
@@ -58,10 +59,10 @@ export const DETAIL_REVALIDATE = 600;
  * a promise here would have to be resolved before render and the two halves
  * would stop agreeing.
  */
-export const SITE_DOMAIN = process.env.VERCEL_PROJECT_PRODUCTION_URL
+export const SITE_DOMAIN = process.env.AVHOMES_SITE_ORIGIN ?? (process.env.VERCEL_PROJECT_PRODUCTION_URL
   ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
   : process.env.VERCEL_URL
     ? `https://${process.env.VERCEL_URL}`
-    : `http://localhost:${process.env.PORT ?? 3000}`;
+    : `http://localhost:${process.env.PORT ?? 3000}`);
 
 export const SITE_NAME = "AVHomes";

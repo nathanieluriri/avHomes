@@ -102,3 +102,4 @@ export {
 } from "./hostinger";
 
 export { sealSecret, openSecret } from "./secret-box";
+export type { AiBinding } from "./ai";

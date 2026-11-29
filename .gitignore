@@ -119,6 +119,7 @@ next-env.d.ts
 # markdown is agent and scratch territory, docs live in .rst
 *.md
 !.github/**/*.md
+!docs/superpowers/**/*.md
 
 # testing and coverage
 /coverage
@@ -297,3 +298,4 @@ videos/*/assets/iphone-*.png
 
 # Raw listing media handed over for import. Lives in Cloudinary, not git.
 WEBSITE/
+.vinext/

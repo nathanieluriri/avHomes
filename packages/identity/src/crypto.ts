@@ -86,8 +86,10 @@ export async function verifyPassword(password: string, stored: string | null): P
  * Without it, a login against an unknown address returns in microseconds while a
  * known one pays for scrypt, and the difference enumerates the user table.
  */
-const DUMMY_HASH_PROMISE = hashPassword(randomBytes(32).toString("hex"));
+// A precomputed hash of a discarded random password. Verification still runs
+// scrypt once, but importing this module performs no random or async work.
+const DUMMY_HASH = "scrypt$BqoKu2o4wRz8NFzM41RWXg$4c4HWpT0NFTEU4vEdlaSjzpiPRHbRGDW3M52UQ5ptshPAmIfuPB9wBB3iFRdfoTlv48IrZUtSBlScRJB7T_r_w";
 
 export async function burnPasswordTime(password: string): Promise<void> {
-  await verifyPassword(password, await DUMMY_HASH_PROMISE);
+  await verifyPassword(password, DUMMY_HASH);
 }

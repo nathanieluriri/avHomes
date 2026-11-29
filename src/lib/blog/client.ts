@@ -1,5 +1,6 @@
 import type { Page, PublicPost, PublicPostDetail } from "@avhomes/contracts";
 import { apiBase } from "../api-config";
+import { publicApiFetch } from "../public-api-fetch";
 import { POST_DETAIL_REVALIDATE, POST_LIST_REVALIDATE } from "./config";
 import { demoPostDetails, demoPosts } from "./demo-posts";
 
@@ -67,7 +68,7 @@ async function blogFetch<T>(path: string, options: FetchOptions): Promise<T> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(endpoint, {
+      const res = await publicApiFetch(endpoint, {
         headers: { accept: "application/json" },
         signal: controller.signal,
         next: { revalidate, ...(tags ? { tags } : {}) },

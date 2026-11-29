@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import type { Db } from "@avhomes/db";
 import type { AuthUser } from "@avhomes/contracts";
 import { UnauthenticatedError } from "./errors";
+import type { AiBinding } from "./ai";
 
 /**
  * What a route hands the audit middleware that it has no other way to reach:
@@ -43,6 +44,8 @@ export interface AuditItem {
 export interface AppVariables {
   requestId: string;
   dbFactory: () => Promise<Db>;
+  /** Available only in the Cloudflare Worker or when injected in tests. */
+  ai?: AiBinding;
   /** Resolved by sessionMiddleware. `undefined` above it, `null` when anonymous. */
   user: AuthUser | null;
   /** The session id, so a caller can see which of its own sessions is current. */

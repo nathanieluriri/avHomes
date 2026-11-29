@@ -48,6 +48,11 @@ const OPTIONS: MongoClientOptions = {
 };
 
 export function getClient(config: DbConfig): Promise<MongoClient> {
+  // Workers cannot reuse sockets created by another request. The API's
+  // request-local database factory memoises this connection within a request.
+  if (process.env.MONGO_REQUEST_SCOPED === "1") {
+    return new MongoClient(config.uri, { ...OPTIONS, maxPoolSize: 1 }).connect();
+  }
   const cached = globalCache[GLOBAL_KEY];
   // A changed URI means a different cluster. Reusing the old pool would silently
   // keep reading the previous database after an environment change.

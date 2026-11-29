@@ -1,0 +1,31 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "avhomes-cloudflare",
+  "workers_dev": true,
+  "compatibility_date": "2026-11-26",
+  "compatibility_flags": ["nodejs_compat"],
+  "main": "./worker/index.ts",
+  "ai": {
+    "binding": "AI"
+  },
+  "routes": [
+    { "pattern": "avhomesltd.com", "custom_domain": true },
+    { "pattern": "www.avhomesltd.com", "custom_domain": true }
+  ],
+  "vars": {
+    "MONGO_REQUEST_SCOPED": "1",
+    "AVHOMES_DIRECT_PUBLIC_API": "1",
+    "AVHOMES_SITE_ORIGIN": "https://avhomesltd.com"
+  },
+  "assets": {
+    "directory": "dist/client",
+    "html_handling": "none",
+    "not_found_handling": "none",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/*",
+      "!/_next/static/*",
+      "!/*/_next/static/*"
+    ]
+  }
+}

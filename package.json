@@ -13,9 +13,17 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "node --import tsx --test \"packages/**/*.test.ts\"",
     "db:migrate": "tsx --env-file-if-exists=.env.local packages/db/src/cli/migrate.ts",
-    "db:bootstrap-owner": "tsx --env-file-if-exists=.env.local packages/identity/src/cli/bootstrap-owner.ts"
+    "db:bootstrap-owner": "tsx --env-file-if-exists=.env.local packages/identity/src/cli/bootstrap-owner.ts",
+    "dev:vinext": "vite dev --port 3001",
+    "build:vinext": "vite build",
+    "start:vinext": "vite preview",
+    "deploy:vinext": "vinext-cloudflare deploy"
   },
   "dependencies": {
+    "@a2ui/markdown-it": "^0.2.4",
+    "@a2ui/react": "^0.16.1",
+    "@a2ui/web_core": "^0.16.1",
+    "@ai-sdk/react": "^4.0.189",
     "@clerk/backend": "^3.16.13",
     "@tiptap/extension-code-block-lowlight": "^3.31.0",
     "@tiptap/extension-drag-handle-react": "^3.31.0",
@@ -30,6 +38,8 @@
     "@tiptap/react": "^3.31.0",
     "@tiptap/starter-kit": "^3.31.0",
     "@vercel/blob": "^2.0.0",
+    "agents": "^0.34.1",
+    "ai": "^7.0.184",
     "class-variance-authority": "^0.7.1",
     "cloudinary": "^2.11.0",
     "clsx": "^2.1.1",
@@ -40,8 +50,8 @@
     "mongodb": "^6.15.0",
     "next": "16.3.1",
     "radix-ui": "^1.6.7",
-    "react": "19.2.8",
-    "react-dom": "19.2.8",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "react-icons": "^5.7.0",
     "shadcn": "^4.18.0",
     "tailwind-merge": "^3.6.0",
@@ -50,15 +60,26 @@
     "zod": "^4.4.3"
   },
   "devDependencies": {
+    "@babel/plugin-transform-runtime": "^7.29.7",
+    "@cloudflare/vite-plugin": "1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "@types/web-push": "^3.6.4",
+    "@vinext/cloudflare": "^1.5.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "@vitejs/plugin-rsc": "^0.5.39",
+    "cf": "^0.15.0",
     "eslint": "^9",
     "eslint-config-next": "16.3.1",
+    "react-server-dom-webpack": "^19.3.1",
     "tailwindcss": "^4",
     "tsx": "^4.23.13",
-    "typescript": "^5"
-  }
+    "typescript": "^5",
+    "vinext": "^1.4.7",
+    "vite": "^8.4.0",
+    "wrangler": "^4.168.0"
+  },
+  "type": "module"
 }

@@ -11,6 +11,7 @@ import type {
 } from "@avhomes/contracts";
 import { canFeature, isEstate } from "@avhomes/contracts";
 import { apiBase, DETAIL_REVALIDATE, LIST_REVALIDATE } from "./api-config";
+import { publicApiFetch } from "./public-api-fetch";
 import { demoProperties, demoStats, demoTestimonials } from "./demo-data";
 
 /**
@@ -60,7 +61,7 @@ interface FetchOptions {
 async function apiGet<T>(path: string, fallback: T, empty: T, options: FetchOptions): Promise<T> {
   const url = `${apiBase()}/api/public${path}`;
   try {
-    const res = await fetch(url, {
+    const res = await publicApiFetch(url, {
       headers: { accept: "application/json" },
       next: { revalidate: options.revalidate, ...(options.tags ? { tags: options.tags } : {}) },
     });
@@ -194,7 +195,7 @@ export async function getPropertyDetail(slug: string): Promise<PropertyDetail | 
 
   const url = `${apiBase()}/api/public/properties/${encodeURIComponent(slug)}`;
   try {
-    const res = await fetch(url, {
+    const res = await publicApiFetch(url, {
       headers: { accept: "application/json" },
       next: { revalidate: DETAIL_REVALIDATE, tags: ["properties", `property-${slug}`] },
     });
