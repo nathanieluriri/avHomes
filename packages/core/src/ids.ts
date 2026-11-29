@@ -64,6 +64,9 @@ export const ID_PREFIXES = {
   whatsappLinkChange: "wal",
   merchRequest: "mreq",
   marketerMessage: "mmsg",
+  assistantThread: "ath",
+  assistantMessage: "amsg",
+  assistantAction: "aact",
 } as const;
 
 export type IdPrefix = (typeof ID_PREFIXES)[keyof typeof ID_PREFIXES];

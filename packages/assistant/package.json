@@ -1,0 +1,20 @@
+{
+  "name": "@avhomes/assistant",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@a2ui/web_core": "^0.16.1",
+    "@avhomes/contracts": "*",
+    "@avhomes/core": "*",
+    "@avhomes/db": "*",
+    "@avhomes/identity": "*",
+    "ai": "^7.0.184",
+    "zod": "^4.4.3"
+  }
+}

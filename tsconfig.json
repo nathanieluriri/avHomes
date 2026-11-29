@@ -32,7 +32,8 @@
       "@avhomes/marketing": ["./packages/marketing/src/index.ts"],
       "@avhomes/funds": ["./packages/funds/src/index.ts"],
       "@avhomes/push": ["./packages/push/src/index.ts"],
-      "@avhomes/api": ["./packages/api/src/index.ts"]
+      "@avhomes/api": ["./packages/api/src/index.ts"],
+      "@avhomes/assistant": ["./packages/assistant/src/index.ts"]
     }
   },
   "include": [
