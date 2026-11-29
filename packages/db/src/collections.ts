@@ -64,6 +64,9 @@ export const COLLECTIONS = {
   pushDevices: "push_devices",
   pushLog: "push_log",
   mailFailures: "mail_failures",
+  assistantThreads: "assistant_threads",
+  assistantMessages: "assistant_messages",
+  assistantActions: "assistant_actions",
 } as const;
 
 export type CollectionName = (typeof COLLECTIONS)[keyof typeof COLLECTIONS];
