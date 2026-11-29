@@ -18,7 +18,7 @@ function actions(db: Db) {
   return collection<ActionDoc>(db, COLLECTIONS.assistantActions);
 }
 
-function view(action: ActionDoc): AssistantActionView {
+export function view(action: ActionDoc): AssistantActionView {
   return {
     id: action._id,
     threadId: action.threadId,
@@ -136,7 +136,18 @@ export async function confirmAction(
   const results: BrokerResult[] = [];
   try {
     for (const step of claimed.request.steps) {
-      const result = await dispatchStoredStep(c, step, dispatchToApp);
+      let resolvedStep = step;
+      if (step.path.includes(":id")) {
+        const previous = results.at(-1)?.data;
+        const id =
+          previous && typeof previous === "object"
+            ? (previous as { property?: { id?: string }; id?: string }).property?.id ??
+              (previous as { id?: string }).id
+            : undefined;
+        if (id) resolvedStep = { ...step, path: step.path.replace(":id", encodeURIComponent(id)) };
+        else throw new Error("The prior action did not return the id needed for the next step.");
+      }
+      const result = await dispatchStoredStep(c, resolvedStep, dispatchToApp);
       results.push(result);
       if (result.status < 200 || result.status >= 300) {
         const error = brokerErrorMessage(result);

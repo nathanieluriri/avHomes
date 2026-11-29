@@ -96,6 +96,10 @@ export async function releaseThread(db: Db, userId: string, threadId: string): P
   await threads(db).updateOne({ _id: threadId, userId }, { $set: { activeAt: null, updatedAt: Date.now() } });
 }
 
+export async function setThreadAgent(db: Db, userId: string, threadId: string, agentId: AssistantAgentId): Promise<void> {
+  await threads(db).updateOne({ _id: threadId, userId }, { $set: { agentId, updatedAt: Date.now() } });
+}
+
 export async function touchThread(db: Db, userId: string, threadId: string, title?: string): Promise<void> {
   const set: Record<string, unknown> = { updatedAt: Date.now() };
   if (title && title.trim()) set.title = title.trim().slice(0, 300);
@@ -109,9 +113,10 @@ export async function appendMessage(
   role: "user" | "assistant",
   parts: Array<Record<string, unknown>>,
   metadata?: Record<string, unknown>,
+  id?: string,
 ): Promise<MessageDoc> {
   const row: MessageDoc = {
-    _id: newId("amsg"),
+    _id: id ?? newId("amsg"),
     threadId,
     userId,
     role,
@@ -119,7 +124,14 @@ export async function appendMessage(
     metadata,
     createdAt: Date.now(),
   };
-  await messages(db).insertOne(row);
+  try {
+    await messages(db).insertOne(row);
+  } catch (error) {
+    if ((error as { code?: number }).code !== 11000) throw error;
+    const existing = await messages(db).findOne({ _id: row._id, userId, threadId });
+    if (existing) return existing;
+    throw error;
+  }
   await touchThread(db, userId, threadId);
   return row;
 }

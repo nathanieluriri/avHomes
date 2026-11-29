@@ -116,6 +116,7 @@ import { awaitingCloseRoutes } from "./awaiting-close";
 import { tutorialsRoutes } from "./tutorials";
 import { developerNotifier, notificationsRoutes } from "./notifications";
 import { getWorkerBindings } from "./worker-env";
+import { assistantRoutes } from "@avhomes/assistant";
 
 /**
  * The composition root.
@@ -551,6 +552,14 @@ export function createApp(deps: AppDeps = {}): Hono<AppEnv> {
 
   app.use(`${API_PREFIX}/*`, sessionMiddleware());
   app.use(`${API_PREFIX}/*`, rolePermissions());
+
+  app.route(
+    API_PREFIX,
+    assistantRoutes({
+      dispatchToApp: async (request) => app.fetch(request),
+      appRoutes: () => app.routes,
+    }),
+  );
 
   /*
    * BELOW rolePermissions, not above it: a request the domain gate refuses

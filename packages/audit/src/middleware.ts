@@ -51,6 +51,7 @@ import { AUDIT_RETENTION_MS, insertEntry, type AuditEntryDoc } from "./repo";
  * under "unknown". Matched on a segment boundary, like the gate's subtree rule.
  */
 const UNAUDITED = [
+  "/api/assistant",
   "/api/admin/tutorials",
   "/api/admin/notifications",
   // A member's own place on the Mailboxes page and draft autosave, several writes a minute.

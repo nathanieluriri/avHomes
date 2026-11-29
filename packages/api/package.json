@@ -8,5 +8,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./worker-env": "./src/worker-env.ts"
+  },
+  "dependencies": {
+    "@avhomes/assistant": "*"
   }
 }
