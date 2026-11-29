@@ -297,9 +297,28 @@ written back.
 Deploying
 =========
 
-One Vercel project. The function pins the Node runtime: password hashing uses
-``node:crypto`` scrypt and the MongoDB driver needs ``node:net`` and
-``node:tls``, none of which exist on the edge runtime.
+Vercel remains the standard Next.js deployment. The function pins the Node
+runtime: password hashing uses ``node:crypto`` scrypt and the MongoDB driver
+needs ``node:net`` and ``node:tls``, none of which exist on the edge runtime.
+
+Cloudflare deployment
+---------------------
+
+The Cloudflare Worker is built from the same App Router source through Vinext.
+``wrangler.jsonc`` is the authoritative Worker configuration and
+``npm run deploy:vinext`` builds and deploys it. The custom ``worker/index.ts``
+entry keeps the Workers AI binding in request scope without changing the plain
+Next/Vercel runtime.
+
+The GitHub repository must define these Actions secrets:
+
+* ``CLOUDFLARE_API_TOKEN`` — scoped to the AV Homes Cloudflare account and Worker.
+* ``CLOUDFLARE_ACCOUNT_ID`` — the account that owns ``avhomes-cloudflare``.
+
+A successful ``Verify`` run on ``master`` deploys automatically. To deploy the
+current branch manually, run the ``Deploy Cloudflare`` workflow from the GitHub
+Actions tab. Runtime secrets such as ``MONGODB_URI`` and ``SESSION_SECRET`` stay
+in Cloudflare and are never committed.
 
 MongoDB Atlas network access must allow ``0.0.0.0/0``, because serverless
 functions have no stable egress IP. Security rests on SCRAM credentials and TLS.

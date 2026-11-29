@@ -57,6 +57,10 @@ const a2uiActionSchema = z.object({
   threadId: z.string().min(1).max(100),
 }).strict();
 
+function replaceSurface(surfaceId: string, messages: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  return [{ version: "1.0", deleteSurface: { surfaceId } }, ...messages];
+}
+
 function textOf(parts: Array<Record<string, unknown>>): string {
   return parts
     .filter((part) => part.type === "text" && typeof part.text === "string")
@@ -238,16 +242,19 @@ export function assistantRoutes(deps: AssistantRouteDeps): Hono<AppEnv> {
     if (action.name === "confirm_assistant_action") {
       const actionId = typeof action.context.actionId === "string" ? action.context.actionId : "";
       const result = await confirmAction(db, c, actionId, deps.dispatchToApp);
-      messages = resultSurface(
-        result.action.status === "succeeded" ? "Action completed" : "Action needs attention",
-        result.action.status === "succeeded" ? "success" : "error",
-        { action: result.action, results: result.results },
+      messages = replaceSurface(
+        action.surfaceId,
+        resultSurface(
+          result.action.status === "succeeded" ? "Action completed" : "Action needs attention",
+          result.action.status === "succeeded" ? "success" : "error",
+          { action: result.action, results: result.results },
+        ),
       );
       text = result.action.status === "succeeded" ? "The action completed successfully." : "The action did not complete.";
     } else if (action.name === "cancel_assistant_action") {
       const actionId = typeof action.context.actionId === "string" ? action.context.actionId : "";
       const cancelled = await cancelAction(db, user.id, actionId);
-      messages = resultSurface("Action cancelled", "info", { summary: cancelled.summary });
+      messages = replaceSurface(action.surfaceId, resultSurface("Action cancelled", "info", { summary: cancelled.summary }));
       text = "The action was cancelled.";
     } else if (action.name === "submit_listing_draft") {
       const surfaceId = typeof action.context.surfaceId === "string" ? action.context.surfaceId : action.surfaceId;
@@ -257,7 +264,7 @@ export function assistantRoutes(deps: AssistantRouteDeps): Hono<AppEnv> {
         threadId: thread._id,
         agentId: thread.agentId,
       });
-      messages = result.messages;
+      messages = replaceSurface(surfaceId, result.messages);
       text = "Review the listing details and confirm when you are ready.";
     } else {
       throw new BadRequestError("unknown A2UI action");

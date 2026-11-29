@@ -13,6 +13,7 @@
     { "pattern": "www.avhomesltd.com", "custom_domain": true }
   ],
   "vars": {
+    "NODE_ENV": "production",
     "MONGO_REQUEST_SCOPED": "1",
     "AVHOMES_DIRECT_PUBLIC_API": "1",
     "AVHOMES_SITE_ORIGIN": "https://avhomesltd.com"

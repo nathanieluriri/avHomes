@@ -1,5 +1,9 @@
 import handler from "vinext/server/fetch-handler";
+import { app } from "@avhomes/api";
 import { withWorkerBindings } from "@avhomes/api/worker-env";
+import { setPublicApiDispatcher } from "@/lib/public-api-fetch";
+
+setPublicApiDispatcher(async (url, init) => app.fetch(new Request(url, { headers: init.headers, signal: init.signal })));
 
 export * from "vinext/server/fetch-handler";
 

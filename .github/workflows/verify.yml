@@ -47,6 +47,8 @@ jobs:
       # build, so this step no longer depends on Build having run before it.
       - name: Typecheck
         run: npm run typecheck
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
 
       - name: Lint
         run: npm run lint
@@ -58,6 +60,8 @@ jobs:
 
       - name: Build
         run: npm run build
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
 
 # Deployment is Vercel's Git integration, not this workflow. There is no token
 # here on purpose: a workflow that can deploy is a workflow whose compromise

@@ -10,7 +10,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "next typegen && tsc --noEmit",
+    "typecheck": "next typegen && node --max-old-space-size=4096 ./node_modules/typescript/bin/tsc --noEmit",
     "test": "node --import tsx --test \"packages/**/*.test.ts\"",
     "db:migrate": "tsx --env-file-if-exists=.env.local packages/db/src/cli/migrate.ts",
     "db:bootstrap-owner": "tsx --env-file-if-exists=.env.local packages/identity/src/cli/bootstrap-owner.ts",

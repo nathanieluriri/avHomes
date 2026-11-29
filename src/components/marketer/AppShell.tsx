@@ -21,6 +21,7 @@ import { NavBar, type NavKey } from "./NavBar";
 import { PaperContext, usePaper } from "./paper";
 import { PushKeeper, WelcomeSheet } from "./StayInTouch";
 import { Skeleton } from "./ui";
+import { AssistantDock } from "@/components/assistant/AssistantDock";
 
 /**
  * The app frame: the wine hero with the logo, the body sheet with its tab, the
@@ -417,6 +418,7 @@ export function AppShell({
           {gate.data && <PushKeeper alertCount={alertCount ?? me.data?.alertCount} />}
           {gate.data && home && <WelcomeSheet />}
         </div>
+        <AssistantDock />
       </PaperContext.Provider>
     </MarketerCtx.Provider>
   );
