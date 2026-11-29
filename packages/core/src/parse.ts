@@ -135,12 +135,39 @@ function assertJsonContentType(c: Context): void {
  * are absent from patch schemas ON PURPOSE, and accepting-then-discarding one
  * leaves the caller believing it set something it did not.
  */
-export async function readJson<S extends z.ZodType>(c: Context, schema: S): Promise<z.infer<S>> {
+async function readBoundedJson(c: Context, maxBytes: number): Promise<unknown> {
+  const declared = Number(c.req.header("content-length") ?? "0");
+  if (declared > maxBytes) throw new BadRequestError("body", [{ path: "<body>", message: "too-large" }]);
+  const body = c.req.raw.body;
+  if (!body) throw new BadRequestError("body", [{ path: "<body>", message: "not-json" }]);
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new BadRequestError("body", [{ path: "<body>", message: "too-large" }]);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const text = new TextDecoder().decode(Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))));
+  return JSON.parse(text) as unknown;
+}
+
+export async function readJson<S extends z.ZodType>(c: Context, schema: S, maxBytes?: number): Promise<z.infer<S>> {
   assertJsonContentType(c);
   let raw: unknown;
   try {
-    raw = await c.req.json();
-  } catch {
+    raw = maxBytes === undefined ? await c.req.json() : await readBoundedJson(c, maxBytes);
+  } catch (error) {
+    if (error instanceof BadRequestError) throw error;
     throw new BadRequestError("body", [{ path: "<body>", message: "not-json" }]);
   }
   assertSafeKeys(raw, "");

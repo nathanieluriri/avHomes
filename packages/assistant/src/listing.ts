@@ -1,8 +1,14 @@
 import type { Context } from "hono";
 import { z } from "zod";
 import { COLLECTIONS, collection, type Db } from "@avhomes/db";
-import { BadRequestError, type AppEnv } from "@avhomes/core";
-import { parseMajor, plainMajor, type AssistantRoute, type Property } from "@avhomes/contracts";
+import { BadRequestError, zodDetail, type AppEnv } from "@avhomes/core";
+import {
+  parseMajor,
+  plainMajor,
+  type AssistantRoute,
+  type Property,
+} from "@avhomes/contracts";
+import { CreateBody, SaveBody } from "@avhomes/listings";
 import { createPendingAction } from "./actions";
 import { dispatchRoute, type DispatchToApp } from "./broker";
 import { actionProposalSurface, listingComposerSurface, resultSurface, type ListingComposerDraft } from "./surfaces";
@@ -13,11 +19,19 @@ const draftSchema = z.object({
   baseRevision: z.number().int().positive().optional(),
   title: z.string().trim().min(1).max(300),
   description: z.string().trim().max(20_000),
-  city: z.string().trim().max(200),
-  address: z.string().trim().max(500),
+  city: z.string().trim().max(120),
+  address: z.string().trim().max(300),
   priceMajor: z.string().trim().min(1).max(40),
   types: z.array(z.string().min(1).max(80)).min(1).max(1),
   images: z.array(z.string().min(1).max(2000)).max(40),
+  baseImages: z.array(z.string().min(1).max(2000)).max(40).optional(),
+}).superRefine((draft, ctx) => {
+  if (draft.listingId && !draft.baseRevision) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["baseRevision"], message: "baseRevision is required for an existing listing" });
+  }
+  if (draft.listingId && draft.baseImages === undefined) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["baseImages"], message: "baseImages is required for an existing listing" });
+  }
 });
 
 function routeFor(routes: readonly AssistantRoute[], method: string, path: string): AssistantRoute {
@@ -35,6 +49,21 @@ function propertyFrom(result: { status: number; data: unknown }): Property {
   return property;
 }
 
+function draftFromProperty(property: Property, images = property.images): ListingComposerDraft {
+  return {
+    listingId: property.id,
+    baseRevision: property.revision,
+    title: property.title,
+    description: property.description,
+    city: property.city,
+    address: property.address,
+    priceMajor: plainMajor(property.priceMinor, property.currency),
+    type: property.type,
+    images,
+    baseImages: property.images,
+  };
+}
+
 export async function prepareListing(
   c: Context<AppEnv>,
   routes: readonly AssistantRoute[],
@@ -47,17 +76,17 @@ export async function prepareListing(
     property = propertyFrom(await dispatchRoute(c, route, { params: { id: input.listingId } }, dispatchToApp));
   }
 
-  const draft: ListingComposerDraft = {
-    listingId: property?.id,
-    baseRevision: property?.revision,
-    title: input.title ?? property?.title ?? "",
-    description: input.description ?? property?.description ?? "",
-    city: input.city ?? property?.city ?? "",
-    address: input.address ?? property?.address ?? "",
-    priceMajor: input.priceMajor ?? (property ? plainMajor(property.priceMinor, property.currency) : ""),
-    type: input.type ?? property?.type ?? "Apartment",
-    images: property?.images ?? [],
-  };
+  const draft: ListingComposerDraft = property
+    ? { ...draftFromProperty(property), title: input.title ?? property.title, description: input.description ?? property.description, city: input.city ?? property.city, address: input.address ?? property.address, priceMajor: input.priceMajor ?? plainMajor(property.priceMinor, property.currency), type: input.type ?? property.type }
+    : {
+        title: input.title ?? "",
+        description: input.description ?? "",
+        city: input.city ?? "",
+        address: input.address ?? "",
+        priceMajor: input.priceMajor ?? "",
+        type: input.type ?? "Apartment",
+        images: [],
+      };
   return { messages: listingComposerSurface(draft), draft };
 }
 
@@ -68,7 +97,7 @@ function surfaceDraft(dataModel: Record<string, unknown> | undefined, surfaceId:
   if (!surface || typeof surface !== "object") throw new BadRequestError("listing form surface is missing");
   const draft = (surface as { draft?: unknown }).draft;
   const parsed = draftSchema.safeParse(draft);
-  if (!parsed.success) throw new BadRequestError("listing form data is invalid");
+  if (!parsed.success) throw new BadRequestError("listing form data is invalid", zodDetail(parsed.error));
   return parsed.data;
 }
 
@@ -85,7 +114,7 @@ export async function submitListingDraft(
   routes: readonly AssistantRoute[],
   dispatchToApp: DispatchToApp,
   input: { surfaceId: string; dataModel?: Record<string, unknown>; threadId: string; agentId: ActionDoc["agentId"] },
-): Promise<{ action: ActionDoc; messages: Array<Record<string, unknown>> }> {
+): Promise<{ action: ActionDoc | null; messages: Array<Record<string, unknown>>; stale?: Property }> {
   const user = c.get("user");
   const sessionId = c.get("sessionId");
   if (!user || !sessionId) throw new BadRequestError("assistant session is required");
@@ -99,6 +128,29 @@ export async function submitListingDraft(
   if (draft.listingId) {
     const route = routeFor(routes, "GET", "/api/admin/properties/:id");
     current = propertyFrom(await dispatchRoute(c, route, { params: { id: draft.listingId } }, dispatchToApp));
+    if (draft.baseRevision !== current.revision) {
+      const currentImages = new Set(current.images);
+      const baselineImages = new Set(draft.baseImages ?? []);
+      const pendingUploads = draft.images.filter((url) => !baselineImages.has(url) && !currentImages.has(url));
+      const room = Math.max(0, 40 - current.images.length);
+      const carriedUploads = pendingUploads.slice(0, room);
+      const images = [...new Set([...current.images, ...carriedUploads])];
+      return {
+        action: null,
+        stale: current,
+        messages: [
+          ...resultSurface("Listing changed", "error", {
+            expected: draft.baseRevision,
+            actual: current.revision,
+            currentImagesPreserved: current.images.length,
+            uploadsCarriedForward: carriedUploads.length,
+            uploadsStillInMediaLibrary: pendingUploads.length - carriedUploads.length,
+            notice: "Current server images were kept. Review image removals and save again; new uploads remain in your media library if the 40-image limit leaves no room.",
+          }),
+          ...listingComposerSurface(draftFromProperty(current, images)),
+        ],
+      };
+    }
   }
 
   const verified = await allowedMediaUrls(db, user.partnerId, draft.images);
@@ -116,29 +168,19 @@ export async function submitListingDraft(
     images: draft.images,
   };
   const steps: ActionStep[] = [];
-  let summary = "";
 
   if (current) {
-    const baseRevision = draft.baseRevision ?? current.revision;
-    if (baseRevision !== current.revision) {
-      throw new BadRequestError("listing changed while the form was open; reload it before saving");
-    }
-    steps.push({
-      method: "PATCH",
-      path: `/api/admin/properties/${encodeURIComponent(current.id)}`,
-      json: { patch, baseRevision },
-    });
-    summary = `Update listing “${current.title}” (revision ${current.revision}).`;
+    const parsed = SaveBody.safeParse({ patch, baseRevision: current.revision });
+    if (!parsed.success) throw new BadRequestError("listing form data is invalid", zodDetail(parsed.error));
+    steps.push({ method: "PATCH", path: `/api/admin/properties/${encodeURIComponent(current.id)}`, json: parsed.data });
   } else {
+    const create = CreateBody.safeParse({ title: draft.title, type: propertyType });
+    if (!create.success) throw new BadRequestError("listing form data is invalid", zodDetail(create.error));
+    const save = SaveBody.safeParse({ patch, baseRevision: 1 });
+    if (!save.success) throw new BadRequestError("listing form data is invalid", zodDetail(save.error));
     const createRoute = routeFor(routes, "POST", "/api/admin/properties");
-    const createBody = { title: draft.title, type: propertyType };
-    steps.push({ method: "POST", path: createRoute.path, json: createBody });
-    steps.push({
-      method: "PATCH",
-      path: "/api/admin/properties/:id",
-      json: { patch, baseRevision: 1 },
-    });
-    summary = `Create a draft listing “${draft.title}” with ${draft.images.length} image${draft.images.length === 1 ? "" : "s"}.`;
+    steps.push({ method: "POST", path: createRoute.path, json: create.data });
+    steps.push({ method: "PATCH", path: "/api/admin/properties/:id", json: save.data });
   }
 
   const action = await createPendingAction(db, {
@@ -148,16 +190,6 @@ export async function submitListingDraft(
     agentId: input.agentId,
     toolId: "prepare_listing",
     steps,
-    summary,
   });
-
-  if (!current) {
-    // The create response supplies the id. Bind it into the second step at execution time.
-    action.request.steps[1] = {
-      ...action.request.steps[1],
-      path: "/api/admin/properties/:id",
-    };
-  }
-
-  return { action, messages: [...actionProposalSurface(action), ...resultSurface("Listing ready for review", "info", { summary })] };
+  return { action, messages: [...actionProposalSurface(action), ...resultSurface("Listing ready for review", "info", { summary: action.summary })] };
 }

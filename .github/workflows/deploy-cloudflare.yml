@@ -16,9 +16,16 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    services:
+      mongodb:
+        image: mongo:7
+        ports:
+          - 27017:27017
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -33,6 +40,30 @@ jobs:
 
       - name: Install
         run: npm ci
+
+      - name: Verify manual deployment
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build
+        env:
+          MONGODB_URI: mongodb://127.0.0.1:27017
+          NODE_OPTIONS: --max-old-space-size=4096
+
+      - name: Apply production Mongo migrations
+        run: npm run db:migrate
+        env:
+          MONGODB_URI: ${{ secrets.MONGODB_URI }}
+          MONGODB_DB: ${{ secrets.MONGODB_DB || 'avhomes' }}
+
+      - name: Vinext deployment preflight
+        run: npx vinext-cloudflare deploy --dry-run
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          NODE_OPTIONS: --max-old-space-size=4096
 
       - name: Build and deploy to Cloudflare
         run: npm run deploy:vinext

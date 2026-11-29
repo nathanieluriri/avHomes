@@ -6,7 +6,7 @@
  * through a port injected at @avhomes/api.
  */
 export { listingsPublicRoutes } from "./routes/public";
-export { listingsAdminRoutes } from "./routes/admin";
+export { listingsAdminRoutes, PatchBody, SaveBody, CreateBody } from "./routes/admin";
 export {
   authorize,
   assertAuthorized,

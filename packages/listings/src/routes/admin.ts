@@ -146,7 +146,7 @@ const PaymentPlanInput = z
  * it, refuses one another listing holds, and keeps the old address as a
  * redirect, so a published link never breaks when it changes.
  */
-const PatchBody = z
+export const PatchBody = z
   .object({
     title: str().min(1).max(300),
     tagline: str().max(300),
@@ -211,7 +211,7 @@ const PatchBody = z
   .partial()
   .strict();
 
-const SaveBody = z
+export const SaveBody = z
   .object({
     patch: PatchBody,
     /** The CAS token the form was loaded with. Absent is a 400, never a blind write. */
@@ -272,7 +272,7 @@ const OffMarketBody = z
   })
   .strict();
 
-const CreateBody = z
+export const CreateBody = z
   .object({
     title: str().min(1).max(300).default(UNTITLED_LISTING),
     type: z.enum(PROPERTY_TYPES).optional(),

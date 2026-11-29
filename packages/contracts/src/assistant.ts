@@ -61,6 +61,7 @@ export interface AssistantStoredMessage {
   parts: Array<Record<string, unknown>>;
   metadata?: Record<string, unknown>;
   createdAt: number;
+  sequence?: number;
 }
 
 export interface AssistantThreadDetail extends AssistantThreadSummary {
@@ -75,11 +76,13 @@ export interface AssistantActionView {
   method: AssistantRouteMethod;
   path: string;
   summary: string;
+  details: string;
   status: AssistantActionStatus;
   expiresAt: number;
   createdAt: number;
   result?: unknown;
   error?: string;
+  outcomeUnknown?: boolean;
 }
 
 export interface AssistantA2uiData {

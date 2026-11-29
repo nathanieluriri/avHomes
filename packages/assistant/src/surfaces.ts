@@ -1,8 +1,15 @@
 import { AgentToRendererMessageSchema } from "@a2ui/web_core/v1_0";
+import {
+  ASSISTANT_A2UI_BASIC_CATALOG,
+  ASSISTANT_A2UI_CATALOG,
+  PROPERTY_TYPES,
+  validateAssistantA2uiMessages,
+} from "@avhomes/contracts";
+import { actionPayloadPreview } from "./actions";
 import type { ActionDoc } from "./types";
 
-export const A2UI_BASIC_CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json";
-export const A2UI_AVHOMES_CATALOG_ID = "https://avhomesltd.com/a2ui/catalog/v1.json";
+export const A2UI_BASIC_CATALOG_ID = ASSISTANT_A2UI_BASIC_CATALOG;
+export const A2UI_AVHOMES_CATALOG_ID = ASSISTANT_A2UI_CATALOG;
 export const A2UI_COMPONENTS = new Set(["ActionProposal", "MediaUploader", "ResultCard", "ListingCard"]);
 
 export type A2uiMessage = Record<string, unknown>;
@@ -10,6 +17,8 @@ export type A2uiMessage = Record<string, unknown>;
 function validate(messages: A2uiMessage[]): A2uiMessage[] {
   const parsed = AgentToRendererMessageSchema.array().safeParse(messages);
   if (!parsed.success) throw new Error("Invalid A2UI surface");
+  const checked = validateAssistantA2uiMessages(messages);
+  if (!checked.ok) throw new Error(checked.error ?? "Unsafe A2UI surface");
   const components = messages.flatMap((message) => {
     const create = message.createSurface as { components?: Array<Record<string, unknown>> } | undefined;
     const update = message.updateComponents as { components?: Array<Record<string, unknown>> } | undefined;
@@ -41,6 +50,7 @@ export function actionProposalSurface(action: ActionDoc): A2uiMessage[] {
             "@catalogId": A2UI_AVHOMES_CATALOG_ID,
             title: "Review this action",
             summary: action.summary,
+            details: actionPayloadPreview(action),
             method: action.method,
             path: action.path,
             actionId: action._id,
@@ -96,6 +106,7 @@ export interface ListingComposerDraft {
   priceMajor: string;
   type: string;
   images: string[];
+  baseImages?: string[];
 }
 
 export function listingComposerSurface(draft: ListingComposerDraft): A2uiMessage[] {
@@ -122,12 +133,7 @@ export function listingComposerSurface(draft: ListingComposerDraft): A2uiMessage
             label: "Property type",
             variant: "mutuallyExclusive",
             value: { "@path": "/draft/types" },
-            options: [
-              { label: "Apartment", value: "Apartment" },
-              { label: "House", value: "House" },
-              { label: "Land", value: "Land" },
-              { label: "Commercial", value: "Commercial" },
-            ],
+            options: PROPERTY_TYPES.map((value) => ({ label: value, value })),
           },
           {
             id: "images",

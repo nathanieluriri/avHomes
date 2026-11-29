@@ -7,7 +7,7 @@ import type { AssistantAgentId, AssistantRoute, AuthUser } from "@avhomes/contra
 import { createPendingAction, view as actionView } from "./actions";
 import { dispatchRoute, type DispatchToApp } from "./broker";
 import { prepareListing } from "./listing";
-import { assertRouteAllowed, fillRoutePath, findRoute } from "./policy";
+import { assertRouteAllowed, fillRoutePath, findRoute, redactAssistantValue, validateRouteInput } from "./policy";
 import { loadSkill } from "./skills";
 import { actionProposalSurface } from "./surfaces";
 
@@ -26,6 +26,13 @@ const routeInput = {
   params: z.record(z.string(), z.string().max(300)).optional(),
   query: z.record(z.string(), z.union([z.string().max(2000), z.number(), z.boolean()])).optional(),
 };
+
+function boundedReadData(data: unknown): unknown {
+  const safe = redactAssistantValue(data);
+  const encoded = JSON.stringify(safe);
+  if (encoded.length <= 24_000) return safe;
+  return { truncated: true, preview: encoded.slice(0, 24_000) };
+}
 
 export function createTools(c: Context<AppEnv>, context: ToolContext) {
   return {
@@ -51,7 +58,8 @@ export function createTools(c: Context<AppEnv>, context: ToolContext) {
         const route = findRoute(context.routes, routeId);
         assertRouteAllowed(route, context.user);
         if (route.risk !== "read") throw new BadRequestError("use platform_write for mutations");
-        return dispatchRoute(c, route, { params, query }, context.dispatchToApp);
+        const result = await dispatchRoute(c, route, { params, query }, context.dispatchToApp);
+        return { ...result, data: boundedReadData(result.data) };
       },
     }),
 
@@ -60,13 +68,13 @@ export function createTools(c: Context<AppEnv>, context: ToolContext) {
       inputSchema: z.object({
         ...routeInput,
         body: z.unknown().optional(),
-        summary: z.string().trim().min(1).max(2000).optional(),
       }),
-      execute: async ({ routeId, params, query, body, summary }) => {
+      execute: async ({ routeId, params, query, body }) => {
         const route = findRoute(context.routes, routeId);
         assertRouteAllowed(route, context.user);
         if (route.risk !== "write") throw new BadRequestError("use platform_read for reads");
-        const path = fillRoutePath(route.path, params ?? {});
+        const checked = validateRouteInput(route, { params, query, body });
+        const path = fillRoutePath(route.path, checked.params ?? {});
         const action = await createPendingAction(context.db, {
           userId: context.user.id,
           sessionId: context.sessionId,
@@ -74,8 +82,7 @@ export function createTools(c: Context<AppEnv>, context: ToolContext) {
           agentId: context.agentId,
           toolId: "platform_write",
           routeId: route.id,
-          steps: [{ method: route.method, path, query, json: body }],
-          summary: summary ?? `${route.method} ${path}`,
+          steps: [{ method: route.method, path, query: checked.query, json: checked.body }],
         });
         return { action: actionView(action), a2uiMessages: actionProposalSurface(action) };
       },

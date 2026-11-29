@@ -3,7 +3,7 @@ import { getCookie } from "hono/cookie";
 import { BadRequestError, requestOrigin, UnauthenticatedError, type AppEnv } from "@avhomes/core";
 import { sessionCookieName } from "@avhomes/identity";
 import type { AssistantRoute } from "@avhomes/contracts";
-import { fillRoutePath, validateRouteInput } from "./policy";
+import { fillRoutePath, validateRouteInput, validateStoredActionStep } from "./policy";
 import type { ActionStep, RouteInput } from "./types";
 
 export type DispatchToApp = (request: Request) => Promise<Response>;
@@ -49,14 +49,38 @@ async function readBounded(response: Response): Promise<{ text: string; truncate
 }
 
 function requestUrl(c: Context<AppEnv>, path: string, query?: Record<string, string | number | boolean>): URL {
-  if (!path.startsWith("/api/") || path.startsWith("/api/assistant") || path.includes("?") || path.includes("#")) {
+  if (!path.startsWith("/api/") || path.startsWith("/api/assistant") || path.includes("?") || path.includes("#") || path.includes("\\") || /%(?:2f|5c)/i.test(path)) {
     throw new BadRequestError("unsafe assistant dispatch path");
   }
   const url = new URL(path, requestOrigin(c.req));
+  if (url.pathname !== path) throw new BadRequestError("unsafe assistant dispatch path");
   for (const [key, value] of Object.entries(query ?? {})) {
     if (value !== undefined) url.searchParams.set(key, String(value));
   }
   return url;
+}
+
+export class ActionDispatchError extends Error {
+  constructor(message: string, readonly outcomeUnknown: boolean, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "ActionDispatchError";
+  }
+}
+
+const DISPATCH_TIMEOUT_MS = 90_000;
+
+async function dispatchWithTimeout(request: Request, dispatchToApp: DispatchToApp): Promise<Response> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      dispatchToApp(request),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("dispatch timeout")), DISPATCH_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 async function dispatch(
@@ -64,44 +88,97 @@ async function dispatch(
   step: ActionStep,
   dispatchToApp: DispatchToApp,
 ): Promise<BrokerResult> {
-  const token = getCookie(c, sessionCookieName());
-  if (!token) throw new UnauthenticatedError("assistant requires a session");
+  let request: Request;
+  try {
+    validateStoredActionStep(step);
+    const token = getCookie(c, sessionCookieName());
+    if (!token) throw new UnauthenticatedError("assistant requires a session");
 
-  const headers = new Headers({ cookie: `${sessionCookieName()}=${token}` });
-  let body: BodyInit | undefined;
-  if (step.json !== undefined) {
-    headers.set("content-type", "application/json");
-    body = JSON.stringify(step.json);
-  }
-
-  const response = await dispatchToApp(
-    new Request(requestUrl(c, step.path, step.query), {
+    const headers = new Headers({ cookie: `${sessionCookieName()}=${token}` });
+    if (step.idempotencyKey) headers.set("x-idempotency-key", step.idempotencyKey);
+    let body: BodyInit | undefined;
+    if (step.json !== undefined) {
+      headers.set("content-type", "application/json");
+      body = JSON.stringify(step.json);
+    }
+    request = new Request(requestUrl(c, step.path, step.query), {
       method: step.method,
       headers,
       body,
-    }),
-  );
-
-  const targetRequestId = response.headers.get("x-request-id") ?? "";
-  const contentType = response.headers.get("content-type") ?? "";
-  const bounded = await readBounded(response);
-  let data: unknown = bounded.text;
-  if (contentType.includes("application/json") && bounded.text !== "") {
-    try {
-      data = JSON.parse(bounded.text);
-    } catch {
-      data = { raw: bounded.text };
-    }
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "The action could not be prepared.";
+    throw new ActionDispatchError(message, false, { cause: error });
   }
-  if (bounded.truncated) data = { truncated: true, value: data };
 
-  return {
-    status: response.status,
-    requestId: targetRequestId,
-    contentType,
-    data,
-    truncated: bounded.truncated,
-  };
+  let response: Response;
+  try {
+    response = await dispatchWithTimeout(request, dispatchToApp);
+  } catch (error) {
+    throw new ActionDispatchError(
+      "The action outcome is unknown because the platform response could not be confirmed. Check the platform before retrying.",
+      true,
+      { cause: error },
+    );
+  }
+
+  try {
+    const targetRequestId = response.headers.get("x-request-id") ?? "";
+    const contentType = response.headers.get("content-type") ?? "";
+    const bounded = await readBounded(response);
+    const mutation = step.method !== "GET" && step.method !== "HEAD";
+    const legitimatelyEmpty = step.method === "HEAD" || response.status === 204;
+    let data: unknown;
+    if (bounded.truncated) {
+      if (mutation) throw new ActionDispatchError(
+        "The action outcome is unknown because the platform response was truncated. Check the platform before retrying.",
+        true,
+      );
+      data = { truncated: true };
+    } else if (contentType.includes("application/json")) {
+      if (bounded.text === "") {
+        if (mutation && !legitimatelyEmpty) throw new ActionDispatchError(
+          "The action outcome is unknown because the platform returned an empty JSON response. Check the platform before retrying.",
+          true,
+        );
+        data = null;
+      } else {
+        try {
+          data = JSON.parse(bounded.text);
+        } catch {
+          if (mutation) throw new ActionDispatchError(
+            "The action outcome is unknown because the platform response could not be parsed. Check the platform before retrying.",
+            true,
+          );
+          data = { unparseable: true };
+        }
+      }
+    } else if (mutation && !legitimatelyEmpty) {
+      throw new ActionDispatchError(
+        "The action outcome is unknown because the platform returned a non-JSON response. Check the platform before retrying.",
+        true,
+      );
+    } else if (legitimatelyEmpty) {
+      data = null;
+    } else {
+      data = { nonJson: true, length: bounded.text.length };
+    }
+
+    return {
+      status: response.status,
+      requestId: targetRequestId,
+      contentType,
+      data,
+      truncated: bounded.truncated,
+    };
+  } catch (error) {
+    if (error instanceof ActionDispatchError) throw error;
+    throw new ActionDispatchError(
+      "The action outcome is unknown because the platform response could not be read. Check the platform before retrying.",
+      true,
+      { cause: error },
+    );
+  }
 }
 
 export function dispatchRoute(

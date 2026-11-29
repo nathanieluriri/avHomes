@@ -8,6 +8,12 @@
   "ai": {
     "binding": "AI"
   },
+  "kv_namespaces": [
+    {
+      "binding": "VINEXT_KV_CACHE",
+      "id": "8f0cbc65293640c19672fbeaf4bdd5ea"
+    }
+  ],
   "routes": [
     { "pattern": "avhomesltd.com", "custom_domain": true },
     { "pattern": "www.avhomesltd.com", "custom_domain": true }

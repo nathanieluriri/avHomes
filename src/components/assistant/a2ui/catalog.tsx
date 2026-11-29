@@ -28,6 +28,7 @@ const ActionProposal = createBinderlessComponentImplementation(
     schema: z.object({
       title: z.unknown(),
       summary: z.unknown(),
+      details: z.unknown(),
       method: z.unknown(),
       path: z.unknown(),
       actionId: z.unknown(),
@@ -42,6 +43,7 @@ const ActionProposal = createBinderlessComponentImplementation(
         <h3 className="text-[14px] font-semibold text-plum-950">{text(context, "title")}</h3>
         <p className="mt-1 whitespace-pre-wrap text-[13px] leading-relaxed text-slate-600">{text(context, "summary")}</p>
         <p className="mt-2 truncate font-mono text-[11px] text-slate-400">{text(context, "method")} {text(context, "path")}</p>
+        {text(context, "details") ? <details className="mt-3"><summary className="cursor-pointer text-[11px] font-semibold text-wine-700">View exact request</summary><pre className="mt-2 max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-mist-50 p-2 font-mono text-[10px] leading-relaxed text-slate-600">{text(context, "details")}</pre></details> : null}
       </div>
       <div className="mt-4 flex gap-2">
         <button type="button" className="a2ui-primary-button" onClick={action(context, "onConfirm")}>Confirm</button>
@@ -97,26 +99,52 @@ interface UploadItem {
   status: "pending" | "uploading" | "done" | "error";
   progress: number;
   error?: string;
+  retryable?: boolean;
 }
 
-function uploadImage(file: File, onProgress: (percent: number) => void): Promise<ImageRecord> {
+class UploadRetryUnsafeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UploadRetryUnsafeError";
+  }
+}
+
+function uploadImage(file: File, onProgress: (percent: number) => void, signal: AbortSignal): Promise<ImageRecord> {
   return new Promise((resolve, reject) => {
     const form = new FormData();
     form.append("file", file);
     form.append("alt", file.name.replace(/\.[^.]+$/, ""));
     const xhr = new XMLHttpRequest();
+    const cleanup = () => {
+      signal.removeEventListener("abort", abort);
+      xhr.upload.onprogress = null;
+      xhr.onload = null;
+      xhr.onerror = null;
+      xhr.ontimeout = null;
+      xhr.onabort = null;
+    };
+    const fail = (error: Error) => { cleanup(); reject(error); };
+    const abort = () => { cleanup(); xhr.abort(); reject(new UploadRetryUnsafeError("Upload cancelled. Check your media library before trying again.")); };
+    if (signal.aborted) { reject(new UploadRetryUnsafeError("Upload cancelled. Check your media library before trying again.")); return; }
+    signal.addEventListener("abort", abort, { once: true });
     xhr.open("POST", "/api/admin/images");
     xhr.withCredentials = true;
     xhr.responseType = "json";
+    xhr.timeout = 60_000;
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100));
     };
     xhr.onload = () => {
+      cleanup();
       const body = xhr.response as { image?: ImageRecord; detail?: string; error?: string } | null;
       if (xhr.status >= 200 && xhr.status < 300 && body?.image) resolve(body.image);
-      else reject(new Error(body?.detail ?? body?.error ?? `Upload failed (${xhr.status}).`));
+      else if (xhr.status >= 500 || (xhr.status >= 200 && xhr.status < 300)) {
+        reject(new UploadRetryUnsafeError(body?.detail ?? body?.error ?? "The upload outcome is unknown. Check your media library before retrying."));
+      } else reject(new Error(body?.detail ?? body?.error ?? `Upload failed (${xhr.status}).`));
     };
-    xhr.onerror = () => reject(new Error("The upload connection failed."));
+    xhr.onerror = () => fail(new UploadRetryUnsafeError("The upload outcome is unknown because the connection failed. Check your media library before retrying."));
+    xhr.ontimeout = () => fail(new UploadRetryUnsafeError("The upload outcome is unknown because it timed out. Check your media library before retrying."));
+    xhr.onabort = () => fail(new UploadRetryUnsafeError("Upload cancelled. Check your media library before trying again."));
     xhr.send(form);
   });
 }
@@ -148,6 +176,7 @@ const MediaUploader = createBinderlessComponentImplementation(
       urls.map((url) => ({ id: url, name: url.split("/").pop() ?? "Image", preview: url, status: "done", progress: 100 })),
     );
     const [busy, setBusy] = useState(false);
+    const uploadAbort = useRef<AbortController | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
     const inputRef = useRef<HTMLInputElement>(null);
     const itemsRef = useRef(items);
@@ -176,6 +205,7 @@ const MediaUploader = createBinderlessComponentImplementation(
     }, [busy, urls]);
 
     useEffect(() => () => {
+      uploadAbort.current?.abort();
       for (const item of itemsRef.current) if (item.file) URL.revokeObjectURL(item.preview);
     }, []);
 
@@ -189,17 +219,45 @@ const MediaUploader = createBinderlessComponentImplementation(
       setItems((current) => current.map((item) => (item.id === id ? { ...item, ...patch } : item)));
     }
 
-    async function upload(item: UploadItem) {
+    async function upload(item: UploadItem, signal: AbortSignal) {
       if (!item.file) return;
-      patchItem(item.id, { status: "uploading", progress: 0, error: undefined });
+      patchItem(item.id, { status: "uploading", progress: 0, error: undefined, retryable: undefined });
       try {
-        const image = await uploadImage(item.file, (progress) => patchItem(item.id, { progress }));
-        if (!image.contentType.startsWith("image/")) throw new Error("That file is not a supported image.");
+        const image = await uploadImage(item.file, (progress) => patchItem(item.id, { progress }), signal);
+        if (!image.contentType.startsWith("image/")) {
+          let cleaned = false;
+          try {
+            const response = await fetch(`/api/admin/images/${encodeURIComponent(image.id)}`, { method: "DELETE", credentials: "same-origin" });
+            cleaned = response.ok;
+          } catch {
+            cleaned = false;
+          }
+          throw cleaned
+            ? new Error("That file is not a supported image.")
+            : new UploadRetryUnsafeError("That file is not a supported image, and the uploaded copy could not be removed. Check your media library before retrying.");
+        }
         patchItem(item.id, { status: "done", progress: 100, preview: image.url, name: image.alt || item.name });
         URL.revokeObjectURL(item.preview);
         writeMedia([...new Set([...urlsRef.current, image.url])].slice(0, maxFiles));
       } catch (error) {
-        patchItem(item.id, { status: "error", error: error instanceof Error ? error.message : "Upload failed." });
+        patchItem(item.id, {
+          status: "error",
+          error: error instanceof Error ? error.message : "Upload failed.",
+          retryable: !(error instanceof UploadRetryUnsafeError),
+        });
+      }
+    }
+
+    async function retryUpload(item: UploadItem) {
+      if (busy || !item.file) return;
+      const controller = new AbortController();
+      uploadAbort.current = controller;
+      setBusy(true);
+      try {
+        await upload(item, controller.signal);
+      } finally {
+        if (uploadAbort.current === controller) uploadAbort.current = null;
+        setBusy(false);
       }
     }
 
@@ -217,10 +275,13 @@ const MediaUploader = createBinderlessComponentImplementation(
       }
       if (accepted.length === 0) return;
       setItems((current) => [...current, ...accepted]);
+      const controller = new AbortController();
+      uploadAbort.current = controller;
       setBusy(true);
       try {
-        for (const item of accepted) await upload(item);
+        for (const item of accepted) await upload(item, controller.signal);
       } finally {
+        if (uploadAbort.current === controller) uploadAbort.current = null;
         setBusy(false);
         if (inputRef.current) inputRef.current.value = "";
       }
@@ -247,10 +308,10 @@ const MediaUploader = createBinderlessComponentImplementation(
               <img src={item.preview} alt="" className="h-12 w-12 rounded-lg object-cover" />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[12px] font-medium text-plum-950">{item.name}</p>
-                {item.status === "uploading" ? <div className="mt-1 h-1 overflow-hidden rounded bg-mist-200"><div className="h-full bg-wine-600" style={{ width: `${item.progress}%` }} /></div> : item.status === "error" ? <p className="mt-1 text-[11px] text-red-600">{item.error}</p> : <p className="mt-1 text-[11px] text-slate-400">{item.status === "done" ? "Uploaded" : "Waiting"}</p>}
+                {item.status === "uploading" ? <div className="mt-1 h-1 overflow-hidden rounded bg-mist-200"><div className="h-full bg-wine-600" style={{ width: `${item.progress}%` }} /></div> : item.status === "error" ? <div className="mt-1 text-[11px] text-red-600"><p>{item.error}</p>{item.retryable === false ? <a className="font-semibold underline" href="/admin/images">Check media library</a> : null}</div> : <p className="mt-1 text-[11px] text-slate-400">{item.status === "done" ? "Uploaded" : "Waiting"}</p>}
               </div>
-              {item.status === "error" && item.file ? <button type="button" className="text-[11px] font-semibold text-wine-700" onClick={() => void upload(item)}>Retry</button> : null}
-              <button type="button" aria-label={`Remove ${item.name}`} className="text-[11px] text-slate-400 hover:text-red-600" onClick={() => remove(item)}>Remove</button>
+              {item.status === "error" && item.file && item.retryable !== false ? <button type="button" className="text-[11px] font-semibold text-wine-700" disabled={busy} onClick={() => void retryUpload(item)}>Retry</button> : null}
+              <button type="button" aria-label={`Remove ${item.name}`} className="text-[11px] text-slate-400 hover:text-red-600 disabled:opacity-40" disabled={item.status === "pending" || item.status === "uploading"} onClick={() => remove(item)}>Remove</button>
             </div>
           ))}
         </div>

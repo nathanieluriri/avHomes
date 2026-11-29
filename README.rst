@@ -308,17 +308,23 @@ The Cloudflare Worker is built from the same App Router source through Vinext.
 ``wrangler.jsonc`` is the authoritative Worker configuration and
 ``npm run deploy:vinext`` builds and deploys it. The custom ``worker/index.ts``
 entry keeps the Workers AI binding in request scope without changing the plain
-Next/Vercel runtime.
+Next/Vercel runtime. ``VINEXT_KV_CACHE`` provides the persistent ISR data cache
+required by Vinext's Cloudflare deployment preflight.
 
 The GitHub repository must define these Actions secrets:
 
 * ``CLOUDFLARE_API_TOKEN`` — scoped to the AV Homes Cloudflare account and Worker.
 * ``CLOUDFLARE_ACCOUNT_ID`` — the account that owns ``avhomes-cloudflare``.
+* ``MONGODB_URI`` — the production Atlas connection string used by the required
+  pre-deploy migration step. ``MONGODB_DB`` is optional and defaults to ``avhomes``.
 
-A successful ``Verify`` run on ``master`` deploys automatically. To deploy the
-current branch manually, run the ``Deploy Cloudflare`` workflow from the GitHub
-Actions tab. Runtime secrets such as ``MONGODB_URI`` and ``SESSION_SECRET`` stay
-in Cloudflare and are never committed.
+A successful ``Verify`` run on ``master`` deploys automatically. The workflow
+applies and verifies all Mongo migrations before the Vinext preflight and build,
+so assistant migrations ``0031`` and ``0032`` are present before its code goes
+live. To deploy
+manually, run the ``Deploy Cloudflare`` workflow from the GitHub Actions tab on
+``master`` only. Runtime secrets such as ``MONGODB_URI`` and ``SESSION_SECRET``
+also stay in Cloudflare and are never committed.
 
 MongoDB Atlas network access must allow ``0.0.0.0/0``, because serverless
 functions have no stable egress IP. Security rests on SCRAM credentials and TLS.

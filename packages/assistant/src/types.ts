@@ -17,6 +17,7 @@ export interface ActionStep {
   path: string;
   query?: Record<string, string | number | boolean>;
   json?: unknown;
+  idempotencyKey?: string;
 }
 
 export interface ThreadDoc {
@@ -28,6 +29,9 @@ export interface ThreadDoc {
   updatedAt: number;
   activeAt: number | null;
   archivedAt: number | null;
+  messageSeq: number;
+  sequenceRepairOwner?: string;
+  sequenceRepairLeaseUntil?: number;
 }
 
 export interface MessageDoc {
@@ -38,6 +42,7 @@ export interface MessageDoc {
   parts: Array<Record<string, unknown>>;
   metadata?: Record<string, unknown>;
   createdAt: number;
+  sequence?: number;
 }
 
 export interface ActionDoc {
@@ -57,7 +62,11 @@ export interface ActionDoc {
   status: AssistantActionStatus;
   idempotencyKey: string;
   result?: unknown;
+  stepResults?: unknown[];
+  executionOwner?: string;
+  executionLeaseUntil?: number;
   error?: string;
+  outcomeUnknown?: boolean;
   expiresAt: number;
   expiresAtDate: Date;
   createdAt: number;

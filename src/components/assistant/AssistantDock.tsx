@@ -5,8 +5,9 @@ import { createPortal } from "react-dom";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { GripVertical, Sparkles } from "lucide-react";
-import type {
-  AssistantA2uiActionRequest,
+import {
+  validateAssistantA2uiMessages,
+  type AssistantA2uiActionRequest,
   AssistantAgentId,
   AssistantCapabilities,
   AssistantStoredMessage,
@@ -26,21 +27,18 @@ const subscribeToNothing = () => () => {};
 const onClient = () => true;
 const onServer = () => false;
 
-function surfaceMessages(message: UIMessage): Array<Record<string, unknown>> {
-  const out: Array<Record<string, unknown>> = [];
-  message.parts.forEach((part) => {
-    const candidate = part as unknown as Record<string, unknown>;
-    if (candidate.type === "data-a2ui") {
-      const data = candidate.data as { messages?: unknown } | undefined;
-      if (Array.isArray(data?.messages)) out.push(...data.messages as Array<Record<string, unknown>>);
-    }
-    if (typeof candidate.type === "string" && candidate.type.startsWith("tool-") && candidate.state === "output-available") {
-      const output = candidate.output as { a2uiMessages?: unknown; messages?: unknown } | undefined;
-      if (Array.isArray(output?.a2uiMessages)) out.push(...output.a2uiMessages as Array<Record<string, unknown>>);
-      else if (Array.isArray(output?.messages)) out.push(...output.messages as Array<Record<string, unknown>>);
-    }
-  });
-  return out;
+function partSurfaces(part: unknown): Array<Record<string, unknown>> {
+  const candidate = part as Record<string, unknown>;
+  if (candidate.type === "data-a2ui") {
+    const data = candidate.data as { messages?: unknown } | undefined;
+    return Array.isArray(data?.messages) ? data.messages as Array<Record<string, unknown>> : [];
+  }
+  if (typeof candidate.type === "string" && candidate.type.startsWith("tool-") && candidate.state === "output-available") {
+    const output = candidate.output as { a2uiMessages?: unknown; messages?: unknown } | undefined;
+    if (Array.isArray(output?.a2uiMessages)) return output.a2uiMessages as Array<Record<string, unknown>>;
+    if (Array.isArray(output?.messages)) return output.messages as Array<Record<string, unknown>>;
+  }
+  return [];
 }
 
 function storedUi(messages: AssistantStoredMessage[]): UIMessage[] {
@@ -89,15 +87,18 @@ function ChatSession({
   const transport = useMemo(() => new DefaultChatTransport({
     api: "/api/assistant/chat",
     credentials: "same-origin",
-    prepareSendMessagesRequest: ({ messages, trigger, messageId }) => ({
-      body: {
-        id: thread.id,
-        trigger,
-        messageId,
-        message: trigger === "submit-message" ? messages.at(-1) : undefined,
-        agentId,
-      },
-    }),
+    prepareSendMessagesRequest: ({ messages, trigger, messageId }) => {
+      const target = messageId ? messages.find((message) => message.id === messageId) : undefined;
+      return {
+        body: {
+          id: thread.id,
+          trigger,
+          messageId,
+          message: trigger === "submit-message" ? messages.at(-1) : target?.role === "user" ? target : undefined,
+          agentId,
+        },
+      };
+    },
   }), [thread.id, agentId]);
 
   const {
@@ -116,16 +117,22 @@ function ChatSession({
     onFinish: () => { void refreshThreads(); },
   });
 
-  const processed = useRef(new Set<string>());
+  const processed = useRef(new Map<string, number>());
   useEffect(() => {
     if (!processor) return;
     for (const message of messages) {
-      const surfaces = surfaceMessages(message);
-      if (surfaces.length === 0) continue;
-      const key = message.id;
-      if (processed.current.has(key)) continue;
-      processed.current.add(key);
-      processor.processMessages(surfaces);
+      if (message.role !== "assistant") continue;
+      message.parts.forEach((part, index) => {
+        const surfaces = partSurfaces(part);
+        if (surfaces.length === 0) return;
+        const key = `${message.id}:${index}`;
+        const seen = processed.current.get(key) ?? 0;
+        if (surfaces.length <= seen) return;
+        const checked = validateAssistantA2uiMessages(surfaces.slice(seen));
+        if (checked.ok) processor.processMessages(checked.messages);
+        else console.warn("[assistant-a2ui]", checked.error);
+        processed.current.set(key, surfaces.length);
+      });
     }
   }, [messages, processor]);
 
@@ -147,7 +154,8 @@ function ChatSession({
     };
     void api.post<{ message: AssistantStoredMessage; a2uiMessages: Array<Record<string, unknown>> }>("/assistant/a2ui/action", request)
       .then((result) => {
-        processor?.processMessages(result.a2uiMessages);
+        const checked = validateAssistantA2uiMessages(result.a2uiMessages);
+        if (checked.ok) processor?.processMessages(checked.messages);
         setMessages((current) => [...current, storedUi([result.message])[0] as UIMessage]);
       })
       .catch(() => {
@@ -170,6 +178,11 @@ function ChatSession({
   });
 
   const busy = status === "submitted" || status === "streaming";
+  function retryLastTurn() {
+    const last = messages.at(-1);
+    if (!last) return;
+    void regenerate({ messageId: last.id });
+  }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <ChatHeader
@@ -185,7 +198,7 @@ function ChatSession({
       <MessageList messages={messages} status={status}>
         {processor && Renderer ? <Renderer processor={processor} /> : null}
       </MessageList>
-      {error ? <div className="flex items-center justify-between gap-2 bg-red-50 px-3 py-2 text-[11px] text-red-700"><span>Something went wrong.</span><button type="button" className="font-semibold" onClick={() => void regenerate()}>Retry</button></div> : null}
+      {error ? <div className="flex items-center justify-between gap-2 bg-red-50 px-3 py-2 text-[11px] text-red-700"><span>Something went wrong.</span><button type="button" className="font-semibold" onClick={retryLastTurn}>Retry</button></div> : null}
       <Composer
         draftKey={`assistant:input:${thread.id}`}
         capabilities={capabilities}

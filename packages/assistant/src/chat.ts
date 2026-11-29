@@ -40,6 +40,11 @@ export async function streamAssistantTurn(
     throw new NotImplementedError("assistant", "the Cloudflare Workers AI binding is not configured");
   }
   const ai = createAI({ binding: binding as never });
+  const timeout = AbortSignal.timeout(90_000);
+  const abortSignal =
+    typeof AbortSignal.any === "function"
+      ? AbortSignal.any([c.req.raw.signal, timeout])
+      : c.req.raw.signal;
   const result = streamText({
     model: ai(ASSISTANT_MODEL),
     instructions: instructions(context),
@@ -48,7 +53,7 @@ export async function streamAssistantTurn(
     stopWhen: isStepCount(8),
     toolCallConcurrency: 1,
     maxOutputTokens: 4000,
-    abortSignal: c.req.raw.signal,
+    abortSignal,
   });
 
   return toUIMessageStream({
