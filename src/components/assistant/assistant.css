@@ -3,6 +3,30 @@
   animation: assistant-in 160ms ease-out;
 }
 
+.assistant-panel--fullscreen {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100dvh !important;
+  border: 0;
+  border-radius: 0 !important;
+}
+
+.assistant-layout {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.assistant-chat {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
 .assistant-resize {
   position: absolute;
   left: -10px;
@@ -22,6 +46,8 @@
 }
 
 .assistant-header {
+  position: relative;
+  z-index: 2;
   display: flex;
   min-height: 52px;
   align-items: center;
@@ -48,13 +74,77 @@
   background: #f0edf0;
 }
 
+.assistant-icon-button:focus-visible,
+.assistant-copy:focus-visible,
+.assistant-send:focus-visible,
+.assistant-header select:focus-visible,
+.assistant-threads input:focus-visible,
+.assistant-threads button:focus-visible,
+.assistant-resize:focus-visible {
+  outline: 2px solid #7a2748;
+  outline-offset: 2px;
+}
+
+.assistant-tooltip {
+  position: relative;
+}
+
+.assistant-tooltip::after {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  left: 50%;
+  width: max-content;
+  max-width: 180px;
+  padding: 5px 8px;
+  color: #fff;
+  background: #35232c;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-50%);
+  transition: opacity 120ms ease;
+  content: attr(data-tooltip);
+}
+
+.assistant-tooltip:hover::after,
+.assistant-tooltip:focus-visible::after {
+  opacity: 1;
+}
+
+.assistant-tooltip--end::after {
+  right: 0;
+  left: auto;
+  transform: none;
+}
+
+.assistant-tooltip--start::after {
+  right: auto;
+  left: 0;
+  transform: none;
+}
+
+.assistant-tooltip--above::after {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
 .assistant-threads {
   display: flex;
-  width: 240px;
+  width: min(240px, 42%);
   min-height: 0;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   flex-direction: column;
   background: #f6f4f6;
+  border-right: 1px solid #ebe8eb;
+}
+
+.assistant-threads > div:first-child {
+  position: relative;
+  z-index: 2;
 }
 
 .assistant-transcript {
@@ -339,6 +429,15 @@
 
   .assistant-resize {
     display: none;
+  }
+
+  .assistant-threads {
+    width: min(220px, 42%);
+  }
+
+  .assistant-header {
+    gap: 2px;
+    padding-inline: 6px;
   }
 
   .assistant-transcript {

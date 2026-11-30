@@ -42,14 +42,14 @@ export function ThreadList({
   }, [threads, query]);
 
   return (
-    <aside className="assistant-threads" aria-label="Assistant threads">
+    <aside id="assistant-conversations" className="assistant-threads" aria-label="Conversations">
       <div className="flex items-center gap-2 border-b border-mist-200 p-3">
         <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-mist-200 bg-white px-2.5 py-2">
           <Search className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search threads" className="min-w-0 flex-1 bg-transparent text-[12px] outline-none" />
+          <input aria-label="Search conversations" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search threads" className="min-w-0 flex-1 bg-transparent text-[12px] outline-none" />
         </div>
-        <button type="button" className="assistant-icon-button" aria-label="New conversation" onClick={onNew}><Plus className="h-4 w-4" /></button>
-        <button type="button" className="assistant-icon-button" aria-label="Close threads" onClick={onClose}><X className="h-4 w-4" /></button>
+        <button type="button" className="assistant-icon-button assistant-tooltip assistant-tooltip--end" aria-label="New conversation" data-tooltip="New conversation" onClick={onNew}><Plus className="h-4 w-4" aria-hidden="true" /></button>
+        <button type="button" className="assistant-icon-button assistant-tooltip assistant-tooltip--end" aria-label="Close conversations" data-tooltip="Close conversations" onClick={onClose}><X className="h-4 w-4" aria-hidden="true" /></button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {groups.length === 0 ? <p className="px-3 py-8 text-center text-[12px] text-slate-400">No conversations yet.</p> : null}
@@ -61,6 +61,8 @@ export function ThreadList({
                 type="button"
                 key={thread.id}
                 onClick={() => onSelect(thread.id)}
+                aria-current={thread.id === activeId ? "true" : undefined}
+                title={thread.title}
                 className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${thread.id === activeId ? "bg-wine-50 text-wine-800" : "hover:bg-mist-50"}`}
               >
                 <MessageSquare className="h-3.5 w-3.5 shrink-0 opacity-60" aria-hidden="true" />

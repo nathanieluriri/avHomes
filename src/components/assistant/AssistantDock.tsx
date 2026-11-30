@@ -52,6 +52,9 @@ function ChatSession({
   refreshThreads,
   onNew,
   onThreads,
+  threadsOpen,
+  fullscreen,
+  onToggleFullscreen,
   onClose,
 }: {
   thread: AssistantThreadSummary;
@@ -60,6 +63,9 @@ function ChatSession({
   refreshThreads: () => Promise<void>;
   onNew: () => void;
   onThreads: () => void;
+  threadsOpen: boolean;
+  fullscreen: boolean;
+  onToggleFullscreen: () => void;
   onClose: () => void;
 }) {
   const [agentId, setAgentId] = useState<AssistantAgentId>(thread.agentId);
@@ -192,6 +198,9 @@ function ChatSession({
         onAgentChange={setAgentId}
         onNew={onNew}
         onThreads={onThreads}
+        threadsOpen={threadsOpen}
+        fullscreen={fullscreen}
+        onToggleFullscreen={onToggleFullscreen}
         onClose={onClose}
       />
       {capabilities && !capabilities.modelReady ? <p className="bg-amber-50 px-3 py-2 text-[11px] text-amber-800">AI is not configured in this deployment.</p> : null}
@@ -216,6 +225,9 @@ function ThreadChat({
   refreshThreads,
   onNew,
   onThreads,
+  threadsOpen,
+  fullscreen,
+  onToggleFullscreen,
   onClose,
 }: {
   thread: AssistantThreadSummary;
@@ -223,6 +235,9 @@ function ThreadChat({
   refreshThreads: () => Promise<void>;
   onNew: () => void;
   onThreads: () => void;
+  threadsOpen: boolean;
+  fullscreen: boolean;
+  onToggleFullscreen: () => void;
   onClose: () => void;
 }) {
   const [state, setState] = useState<{ id: string; messages: UIMessage[] | null; error: string | null }>({
@@ -241,22 +256,34 @@ function ThreadChat({
 
   const messages = state.id === thread.id ? state.messages : null;
   const error = state.id === thread.id ? state.error : null;
-  if (error) return <p className="p-4 text-[12px] text-red-600">{error}</p>;
-  if (!messages) return <div className="grid flex-1 place-items-center text-[12px] text-slate-400">Loading conversation…</div>;
-  return <ChatSession key={thread.id} thread={thread} initialMessages={messages} capabilities={capabilities} refreshThreads={refreshThreads} onNew={onNew} onThreads={onThreads} onClose={onClose} />;
+  if (!messages) return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <ChatHeader title={thread.title} agentId={thread.agentId} capabilities={capabilities} onAgentChange={() => {}} onNew={onNew} onThreads={onThreads} threadsOpen={threadsOpen} fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} onClose={onClose} />
+      {error
+        ? <p role="alert" className="p-4 text-[12px] text-red-600">{error}</p>
+        : <div className="grid flex-1 place-items-center text-[12px] text-slate-400">Loading conversation…</div>}
+    </div>
+  );
+  return <ChatSession key={thread.id} thread={thread} initialMessages={messages} capabilities={capabilities} refreshThreads={refreshThreads} onNew={onNew} onThreads={onThreads} threadsOpen={threadsOpen} fullscreen={fullscreen} onToggleFullscreen={onToggleFullscreen} onClose={onClose} />;
 }
 
 function DockInner() {
   const assistant = useAssistant();
   const setOpen = assistant.setOpen;
   const [threadsOpen, setThreadsOpen] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
   const [width, setWidth] = useState(() => typeof window === "undefined" ? 460 : Number(localStorage.getItem("assistant:width")) || 460);
 
   useEffect(() => {
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
+    const key = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || !assistant.open || event.defaultPrevented) return;
+      if (threadsOpen) setThreadsOpen(false);
+      else if (fullscreen) setFullscreen(false);
+      else setOpen(false);
+    };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [setOpen]);
+  }, [assistant.open, fullscreen, setOpen, threadsOpen]);
 
   function resize(event: React.PointerEvent) {
     const startX = event.clientX;
@@ -274,43 +301,61 @@ function DockInner() {
     window.addEventListener("pointerup", stop);
   }
 
-  const newChat = () => void assistant.newChat(assistant.activeThread?.agentId ?? "general").then(() => setThreadsOpen(false));
+  const newChat = () => void assistant.newChat(assistant.activeThread?.agentId ?? "general");
+  const toggleThreads = () => setThreadsOpen((current) => !current);
+  const toggleFullscreen = () => setFullscreen((current) => !current);
 
   return (
     <div className="assistant-dock pointer-events-none fixed inset-0 z-[92] flex flex-col items-end justify-end p-3 sm:p-4">
       {assistant.open ? (
         <section
+          id="assistant-panel"
           role="dialog"
           aria-label="AV Homes assistant"
-          className="assistant-panel pointer-events-auto relative flex min-h-0 flex-col overflow-hidden rounded-xl border border-mist-200 bg-white shadow-pop"
-          style={{ width: `min(${width}px, calc(100vw - 1.5rem))`, height: "min(760px, calc(100dvh - 5.5rem))" }}
+          className={`assistant-panel pointer-events-auto relative flex min-h-0 flex-col overflow-hidden rounded-xl border border-mist-200 bg-white shadow-pop ${fullscreen ? "assistant-panel--fullscreen" : ""}`}
+          style={fullscreen ? undefined : { width: `min(${width + (threadsOpen ? 240 : 0)}px, calc(100vw - 1.5rem))`, height: "min(760px, calc(100dvh - 5.5rem))" }}
         >
-          <button type="button" aria-label="Resize assistant" className="assistant-resize" onPointerDown={resize}><GripVertical className="h-4 w-4" /></button>
-          {threadsOpen ? (
-            <ThreadList threads={assistant.threads} activeId={assistant.activeThreadId} onSelect={(id) => { assistant.selectThread(id); setThreadsOpen(false); }} onNew={newChat} onClose={() => setThreadsOpen(false)} />
-          ) : assistant.activeThread ? (
-            <ThreadChat thread={assistant.activeThread} capabilities={assistant.capabilities} refreshThreads={assistant.refreshThreads} onNew={newChat} onThreads={() => setThreadsOpen(true)} onClose={() => assistant.setOpen(false)} />
-          ) : (
-            <div className="flex min-h-0 flex-1 flex-col">
-              <ChatHeader title="New conversation" agentId="general" capabilities={assistant.capabilities} onAgentChange={() => {}} onNew={newChat} onThreads={() => setThreadsOpen(true)} onClose={() => assistant.setOpen(false)} />
-              <div className="grid flex-1 place-items-center p-6 text-center">
-                <div>
-                  <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-wine-50 text-wine-700"><Sparkles className="h-6 w-6" /></div>
-                  <h2 className="mt-4 text-[22px] font-semibold tracking-[-0.02em] text-plum-950">What should we do today?</h2>
-                  <p className="mx-auto mt-2 max-w-xs text-[13px] leading-relaxed text-slate-500">Ask a question, find a record, or start a listing. I only use the access you already have.</p>
-                  <button type="button" className="a2ui-primary-button mt-5" onClick={newChat}>Start a conversation</button>
-                  {assistant.error ? <p className="mt-3 text-[11px] text-red-600">{assistant.error}</p> : null}
+          {!fullscreen && <button type="button" aria-label="Resize assistant; use left and right arrow keys" title="Resize assistant" className="assistant-resize" onPointerDown={resize} onKeyDown={(event) => {
+            if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+            event.preventDefault();
+            setWidth((current) => {
+              const next = Math.max(340, Math.min(760, current + (event.key === "ArrowLeft" ? 20 : -20)));
+              localStorage.setItem("assistant:width", String(next));
+              return next;
+            });
+          }}><GripVertical className="h-4 w-4" aria-hidden="true" /></button>}
+          <div className="assistant-layout">
+            {threadsOpen && (
+              <ThreadList threads={assistant.threads} activeId={assistant.activeThreadId} onSelect={assistant.selectThread} onNew={newChat} onClose={() => setThreadsOpen(false)} />
+            )}
+            <div className="assistant-chat">
+              {assistant.activeThread ? (
+                <ThreadChat thread={assistant.activeThread} capabilities={assistant.capabilities} refreshThreads={assistant.refreshThreads} onNew={newChat} onThreads={toggleThreads} threadsOpen={threadsOpen} fullscreen={fullscreen} onToggleFullscreen={toggleFullscreen} onClose={() => assistant.setOpen(false)} />
+              ) : (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <ChatHeader title="New conversation" agentId="general" capabilities={assistant.capabilities} onAgentChange={() => {}} onNew={newChat} onThreads={toggleThreads} threadsOpen={threadsOpen} fullscreen={fullscreen} onToggleFullscreen={toggleFullscreen} onClose={() => assistant.setOpen(false)} />
+                  <div className="grid flex-1 place-items-center p-6 text-center">
+                    <div>
+                      <div className="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-wine-50 text-wine-700"><Sparkles className="h-6 w-6" /></div>
+                      <h2 className="mt-4 text-[22px] font-semibold tracking-[-0.02em] text-plum-950">What should we do today?</h2>
+                      <p className="mx-auto mt-2 max-w-xs text-[13px] leading-relaxed text-slate-500">Ask a question, find a record, or start a listing. I only use the access you already have.</p>
+                      <button type="button" className="a2ui-primary-button mt-5" onClick={newChat}>Start a conversation</button>
+                      {assistant.error ? <p className="mt-3 text-[11px] text-red-600">{assistant.error}</p> : null}
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
-          )}
+          </div>
         </section>
       ) : null}
       <button
         type="button"
         aria-label={assistant.open ? "Close assistant" : "Open AV Homes assistant"}
         aria-expanded={assistant.open}
-        className={`assistant-launcher pointer-events-auto mt-3 h-12 w-12 shrink-0 place-items-center rounded-full bg-wine-600 text-white shadow-pop transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-600 ${assistant.open ? "hidden sm:grid" : "grid"}`}
+        aria-controls={assistant.open ? "assistant-panel" : undefined}
+        title={assistant.open ? "Close assistant" : "Open AV Homes assistant"}
+        className={`assistant-launcher pointer-events-auto mt-3 h-12 w-12 shrink-0 place-items-center rounded-full bg-wine-600 text-white shadow-pop transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-wine-600 ${assistant.open ? (fullscreen ? "hidden" : "hidden sm:grid") : "grid"}`}
         onClick={() => assistant.setOpen(!assistant.open)}
       >
         <Sparkles className="h-5 w-5" aria-hidden="true" />

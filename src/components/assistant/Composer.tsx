@@ -69,13 +69,14 @@ export function Composer({
             if (event.key === "Escape") setMenu(false);
           }}
           placeholder="Ask, search or create anything"
+          aria-label="Message the assistant"
           rows={1}
           className="min-h-10 flex-1 resize-none bg-transparent text-[14px] leading-relaxed text-plum-950 outline-none placeholder:text-slate-400"
         />
         {busy ? (
-          <button type="button" aria-label="Stop response" className="assistant-send" onClick={onStop}><Square className="h-3.5 w-3.5" fill="currentColor" /></button>
+          <button type="button" aria-label="Stop response" data-tooltip="Stop response" className="assistant-send assistant-tooltip assistant-tooltip--above assistant-tooltip--end" onClick={onStop}><Square className="h-3.5 w-3.5" fill="currentColor" aria-hidden="true" /></button>
         ) : (
-          <button type="submit" aria-label="Send message" className="assistant-send" disabled={!value.trim()}><ArrowUp className="h-4 w-4" /></button>
+          <button type="submit" aria-label="Send message" data-tooltip="Send message" className="assistant-send assistant-tooltip assistant-tooltip--above assistant-tooltip--end" disabled={!value.trim()}><ArrowUp className="h-4 w-4" aria-hidden="true" /></button>
         )}
       </form>
       <p className="mt-1.5 text-center text-[10px] text-slate-400">AI can make mistakes. Review actions before confirming.</p>

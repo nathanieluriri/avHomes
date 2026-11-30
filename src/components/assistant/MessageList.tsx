@@ -46,16 +46,16 @@ export function MessageList({
               {message.role === "user" ? (
                 <div className="assistant-user__bubble">
                   <p className="whitespace-pre-wrap break-words">{text}</p>
-                  <button type="button" aria-label="Copy message" className="assistant-copy" onClick={() => void copy(message.id, text)}>
-                    {copied === message.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  <button type="button" aria-label={copied === message.id ? "Message copied" : "Copy message"} data-tooltip={copied === message.id ? "Copied" : "Copy message"} className="assistant-copy assistant-tooltip assistant-tooltip--above assistant-tooltip--start" onClick={() => void copy(message.id, text)}>
+                    {copied === message.id ? <Check className="h-3 w-3" aria-hidden="true" /> : <Copy className="h-3 w-3" aria-hidden="true" />}
                   </button>
                 </div>
               ) : (
                 <>
                   {text ? <p className="whitespace-pre-wrap break-words text-[13px] leading-[1.65] text-plum-950">{text}</p> : null}
                   <ActivityBlock parts={tools} />
-                  <button type="button" aria-label="Copy response" className="assistant-copy assistant-message__copy" onClick={() => void copy(message.id, text)}>
-                    {copied === message.id ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                  <button type="button" aria-label={copied === message.id ? "Response copied" : "Copy response"} data-tooltip={copied === message.id ? "Copied" : "Copy response"} className="assistant-copy assistant-message__copy assistant-tooltip assistant-tooltip--above assistant-tooltip--start" onClick={() => void copy(message.id, text)}>
+                    {copied === message.id ? <Check className="h-3 w-3" aria-hidden="true" /> : <Copy className="h-3 w-3" aria-hidden="true" />}
                   </button>
                 </>
               )}
