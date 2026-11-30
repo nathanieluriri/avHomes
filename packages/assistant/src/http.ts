@@ -106,11 +106,11 @@ function storedToUi(messages: Awaited<ReturnType<typeof readThread>>["messages"]
 export function assistantRoutes(deps: AssistantRouteDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
-  app.use("*", async (c, next) => {
+  app.use("/assistant/*", async (c, next) => {
     c.header("cache-control", "no-store, private");
     await next();
   });
-  app.use("*", requireAuth());
+  app.use("/assistant/*", requireAuth());
 
   app.get("/assistant/capabilities", async (c) => {
     const user = c.get("user");
