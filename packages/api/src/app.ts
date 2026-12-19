@@ -570,7 +570,7 @@ export function createApp(deps: AppDeps = {}): Hono<AppEnv> {
 
   /* ═════════════════ 10. the authenticated surface ════════════════════ */
 
-  app.route(API_PREFIX, authRoutes());
+  app.route(API_PREFIX, authRoutes({ mailer }));
 
   /*
    * BOTH doors are mounted, and each refuses with a 501 when it is not the

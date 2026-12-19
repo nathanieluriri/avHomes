@@ -25,8 +25,9 @@ export function tokenId(token: string): string {
 }
 
 /**
- * The six digit invite code. `randomInt` rejects rather than takes a modulo, so
- * every code is equally likely.
+ * The six digit code. `randomInt` rejects rather than takes a modulo, so every
+ * code is equally likely. Serves both the invite claim and the password reset —
+ * the two differ in what they are bound to below, not in how they are minted.
  */
 export function mintInviteCode(): string {
   return randomInt(0, 1_000_000).toString().padStart(6, "0");
@@ -39,6 +40,22 @@ export function inviteCodeHash(inviteId: string, code: string): string {
 
 export function sameInviteCode(inviteId: string, code: string, stored: string): boolean {
   const given = Buffer.from(inviteCodeHash(inviteId, code), "hex");
+  const expected = Buffer.from(stored, "hex");
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
+/**
+ * The reset code, keyed to the ACCOUNT rather than an invite, and under its own
+ * prefix. Both halves matter: without the prefix an invite-code hash copied into
+ * the reset slot would verify there, and without the id a leaked hash could be
+ * transplanted onto another account and replayed against it.
+ */
+export function resetCodeHash(userId: string, code: string): string {
+  return createHmac("sha256", sessionSecret()).update(`reset-code:${userId}:${code}`).digest("hex");
+}
+
+export function sameResetCode(userId: string, code: string, stored: string): boolean {
+  const given = Buffer.from(resetCodeHash(userId, code), "hex");
   const expected = Buffer.from(stored, "hex");
   return given.length === expected.length && timingSafeEqual(given, expected);
 }

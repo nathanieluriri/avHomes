@@ -9,8 +9,10 @@ import {
   readJson,
   str,
   type AppEnv,
+  type Mailer,
 } from "@avhomes/core";
 import { doorStatus } from "../door";
+import { mailAvailable } from "../mail";
 import { clearSessionCookie, requireAuth, sessionCookieName } from "../middleware";
 import { listSessions, revokeSession, revokeSessionByToken } from "../repo/sessions";
 import { updateProfile } from "../repo/users";
@@ -40,18 +42,31 @@ const ProfileBody = z
  * `GET /auth/door` is deliberately unauthenticated: it tells a sign-in screen
  * which form to render, and nothing it returns is a secret. The publishable key
  * is published by definition.
+ *
+ * The optional mailer is here for the same reason. A sign-in screen cannot ask
+ * "can this deployment mail?" by itself — the mailbox lives in Settings, which
+ * this package may not import — so the answer is computed once, server-side, and
+ * sent with the door.
  */
-export function authRoutes(): Hono<AppEnv> {
+export function authRoutes(deps: { mailer?: Mailer } = {}): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
 
-  routes.get("/auth/door", (c) => {
+  routes.get("/auth/door", async (c) => {
     const status = doorStatus(c.req);
+    /* The dated rule in `routes/doors.ts`: a mailed reset is offered only while the
+       mailer can send AND the password door is live. Under Clerk the password routes
+       answer 501 whatever the mailbox does, so advertising the link there would be a
+       different shape of lie. Read at request time, not build time: a mailbox chosen
+       in Settings takes effect on the next page load rather than on the next deploy. */
+    const mailResetAvailable =
+      status.door === "password" && deps.mailer ? await mailAvailable(deps.mailer) : false;
     return c.json({
       door: status.door,
       clerkPublishableKey: status.clerkPublishableKey,
       // Only useful to an operator, and it names an environment variable rather
       // than describing internal state.
       clerkUnavailableReason: status.clerkUnavailableReason,
+      mailResetAvailable,
     });
   });
 

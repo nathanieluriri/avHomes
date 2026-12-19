@@ -6,8 +6,11 @@
  * exactly one owner" is a property of the code rather than a rule somebody
  * remembers.
  *
- * It is also the way back in when the last active owner is locked out, which is
- * why the password door has no reset flow.
+ * It is also the way back in when the last active owner is locked out with no
+ * working mailbox. Since 2026-12-19 the password door does offer a mailed reset,
+ * but only while a provider is configured — and an owner locked out of an
+ * instance whose mail is broken is exactly the case that cannot mail anybody.
+ * This script is that case.
  *
  * Usage:
  *   MONGODB_URI=... SESSION_SECRET=... \

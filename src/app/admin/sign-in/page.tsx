@@ -11,6 +11,13 @@ interface DoorStatus {
   door: "clerk" | "password";
   clerkPublishableKey: string;
   clerkUnavailableReason: string;
+  /**
+   * Whether the server will mail a reset code. Added with the dated rule in
+   * `packages/identity/src/routes/doors.ts` (2026-12-19): a reset needs working
+   * mail, mail is optional here, and a "Forgot password?" link that can only ever
+   * strand somebody waiting for an email is worse than no link.
+   */
+  mailResetAvailable: boolean;
 }
 
 /**
@@ -45,15 +52,33 @@ export default function SignInPage() {
 
         {loading && <Spinner />}
         {error && <ErrorNote error={error} onRetry={reload} />}
-        {data?.door === "password" && <PasswordDoor reason={data.clerkUnavailableReason} />}
+        {data?.door === "password" && (
+          <PasswordDoor reason={data.clerkUnavailableReason} mailReset={data.mailResetAvailable} />
+        )}
         {data?.door === "clerk" && <ClerkDoor />}
       </div>
     </div>
   );
 }
 
-function PasswordDoor({ reason }: { reason: string }) {
-  const [mode, setMode] = useState<"login" | "claim">("login");
+/** The quiet full-width control under a submit button: swap mode, or get out. */
+const SWAP_CLASS =
+  "flex min-h-11 w-full items-center justify-center rounded-lg text-center text-[13px] text-muted-foreground underline underline-offset-2 transition-colors hover:bg-mist-50 sm:min-h-0 sm:py-1 sm:text-xs";
+
+/**
+ * Three modes, one form.
+ *
+ * `claim` and `reset` are the same two steps — prove the inbox with a mailed code,
+ * then set the password — so they share `step`, the countdown and the code field.
+ * What differs is which route mails the code and what the button promises, which is
+ * worth three labels and not worth a second 200-line form.
+ *
+ * `reset` is only reachable when the server says it can mail (see the dated rule on
+ * `DoorStatus.mailResetAvailable`), because the alternative is a form that accepts
+ * an address and then waits forever for an email that was never sent.
+ */
+function PasswordDoor({ reason, mailReset }: { reason: string; mailReset: boolean }) {
+  const [mode, setMode] = useState<"login" | "claim" | "reset">("login");
   /* The claim is two steps: prove the inbox, then set the password. The invite
      link carries nothing, so without the code whoever typed the invited address
      first would get the account. */
@@ -66,11 +91,19 @@ function PasswordDoor({ reason }: { reason: string }) {
   const [busy, setBusy] = useState(false);
   const [resend, setResend] = useState({ at: 0, span: 0 });
 
-  const asking = mode === "claim" && step === "email";
-  const codeStep = mode === "claim" && step === "code";
+  const inFlow = mode !== "login";
+  const asking = inFlow && step === "email";
+  const codeStep = inFlow && step === "code";
   const now = useNow(codeStep);
   // Clamped, because `now` can be a tick stale when the step first appears.
   const waitSeconds = Math.min(resend.span, Math.max(0, Math.ceil((resend.at - now) / 1000)));
+  /* The one sentence the two flows cannot share at the email step, and the one
+     word the submit button cannot share at the last. */
+  const sentTo =
+    mode === "reset"
+      ? "The address on your account. We will email it a 6-digit code."
+      : "The address your invite went to. We will email it a 6-digit code.";
+  const action = asking ? "Send code" : mode === "reset" ? "Set new password" : "Accept invite";
 
   function fail(err: unknown) {
     setError(err instanceof ApiError ? err : new ApiError(0, { error: "upstream_failed", detail: String(err) }));
@@ -80,7 +113,10 @@ function PasswordDoor({ reason }: { reason: string }) {
     setBusy(true);
     setError(null);
     try {
-      const res = await api.post<{ resendAfter: number }>("/auth/password/claim/code", { email });
+      const res = await api.post<{ resendAfter: number }>(
+        mode === "reset" ? "/auth/password/reset/code" : "/auth/password/claim/code",
+        { email },
+      );
       setResend({ at: Date.now() + res.resendAfter * 1000, span: res.resendAfter });
       setStep("code");
     } catch (err) {
@@ -96,15 +132,19 @@ function PasswordDoor({ reason }: { reason: string }) {
     setBusy(true);
     setError(null);
     try {
-      const res =
-        mode === "login"
-          ? await api.post<{ user: AuthUser }>("/auth/password/login", { email, password })
-          : await api.post<{ user: AuthUser }>("/auth/password/claim", {
-              email,
-              code,
-              password,
-              ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
-            });
+      let res: { user: AuthUser };
+      if (mode === "login") {
+        res = await api.post<{ user: AuthUser }>("/auth/password/login", { email, password });
+      } else if (mode === "reset") {
+        res = await api.post<{ user: AuthUser }>("/auth/password/reset", { email, code, password });
+      } else {
+        res = await api.post<{ user: AuthUser }>("/auth/password/claim", {
+          email,
+          code,
+          password,
+          ...(displayName.trim() ? { displayName: displayName.trim() } : {}),
+        });
+      }
       // Not "/admin". The dashboard needs the `analytics` domain, so an editor
       // sent there signs in and lands on a screen whose own API refuses them.
       // The response already carries the role, so the destination is known
@@ -126,8 +166,9 @@ function PasswordDoor({ reason }: { reason: string }) {
         {codeStep ? (
           <div className="rounded-xl border border-wine-100 bg-wine-50 p-3 text-[13px] leading-relaxed text-wine-700">
             <p>
-              If <span className="font-semibold [overflow-wrap:anywhere]">{email}</span> has an invite, a
-              6-digit code is on its way. It lasts 10 minutes.
+              If <span className="font-semibold [overflow-wrap:anywhere]">{email}</span> has{" "}
+              {mode === "reset" ? "an account" : "an invite"}, a 6-digit code is on its way. It lasts 10
+              minutes.
             </p>
             <button
               type="button"
@@ -142,10 +183,7 @@ function PasswordDoor({ reason }: { reason: string }) {
             </button>
           </div>
         ) : (
-          <Field
-            label="Email"
-            hint={asking ? "The address your invite went to. We will email it a 6-digit code." : undefined}
-          >
+          <Field label="Email" hint={asking ? sentTo : undefined}>
             <input
               className={inputClass}
               type="email"
@@ -172,28 +210,30 @@ function PasswordDoor({ reason }: { reason: string }) {
                 onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
               />
             </Field>
-            <Field label="Your name" hint="Shown on the listings and posts you publish.">
-              <input
-                className={inputClass}
-                autoComplete="name"
-                value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
-              />
-            </Field>
+            {mode === "claim" && (
+              <Field label="Your name" hint="Shown on the listings and posts you publish.">
+                <input
+                  className={inputClass}
+                  autoComplete="name"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                />
+              </Field>
+            )}
           </>
         )}
 
         {!asking && (
           <Field
             label="Password"
-            hint={mode === "claim" ? "At least 12 characters. Length is the only rule." : undefined}
+            hint={inFlow ? "At least 12 characters. Length is the only rule." : undefined}
           >
             <input
               className={inputClass}
               type="password"
-              autoComplete={mode === "claim" ? "new-password" : "current-password"}
+              autoComplete={inFlow ? "new-password" : "current-password"}
               required
-              minLength={mode === "claim" ? 12 : 1}
+              minLength={inFlow ? 12 : 1}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
@@ -203,7 +243,7 @@ function PasswordDoor({ reason }: { reason: string }) {
         {error && <ErrorNote error={error} />}
 
         <Button type="submit" disabled={busy || (codeStep && code.length !== 6)} className="w-full">
-          {busy ? "Working" : mode === "login" ? "Sign in" : asking ? "Send code" : "Accept invite"}
+          {busy ? "Working" : mode === "login" ? "Sign in" : action}
         </Button>
 
         {codeStep && (
@@ -217,25 +257,59 @@ function PasswordDoor({ reason }: { reason: string }) {
           </Button>
         )}
 
-        {/* A real box, not an underlined run of text. This is the only route to
-            the invite-acceptance flow, which is how every new colleague first
-            reaches the console, and as a bare 12px line its hit box was about
-            16px tall on the sparsest screen in the product. It keeps the
-            underline, because with no border at rest that is the only thing
-            saying it is a control, and it keeps its quieter 12px size from `sm`
-            up where a mouse is already accurate. */}
-        <button
-          type="button"
-          className="flex min-h-11 w-full items-center justify-center rounded-lg text-center text-[13px] text-muted-foreground underline underline-offset-2 transition-colors hover:bg-mist-50 sm:min-h-0 sm:py-1 sm:text-xs"
-          onClick={() => {
-            setMode(mode === "login" ? "claim" : "login");
-            setStep("email");
-            setCode("");
-            setError(null);
-          }}
-        >
-          {mode === "login" ? "I have an invite and no password yet" : "I already have a password"}
-        </button>
+        {/* A real box, not an underlined run of text. These are the only routes to
+            the invite-acceptance and password-reset flows, which is how every new
+            colleague first reaches the console and how a locked-out one gets back, and
+            as a bare 12px line the hit box was about 16px tall on the sparsest screen
+            in the product. They keep the underline, because with no border at rest
+            that is the only thing saying it is a control, and they keep their quieter
+            12px size from `sm` up where a mouse is already accurate.
+
+            "Forgot password?" is drawn only when the server can mail a code — the
+            dated rule (2026-12-19) in `packages/identity/src/routes/doors.ts`. */}
+        {mode === "login" ? (
+          <>
+            {mailReset && (
+              <button
+                type="button"
+                className={SWAP_CLASS}
+                onClick={() => {
+                  setMode("reset");
+                  setStep("email");
+                  setCode("");
+                  setError(null);
+                }}
+              >
+                Forgot password?
+              </button>
+            )}
+            <button
+              type="button"
+              className={SWAP_CLASS}
+              onClick={() => {
+                setMode("claim");
+                setStep("email");
+                setCode("");
+                setError(null);
+              }}
+            >
+              I have an invite and no password yet
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            className={SWAP_CLASS}
+            onClick={() => {
+              setMode("login");
+              setStep("email");
+              setCode("");
+              setError(null);
+            }}
+          >
+            Back to sign in
+          </button>
+        )}
       </form>
 
       {reason && (

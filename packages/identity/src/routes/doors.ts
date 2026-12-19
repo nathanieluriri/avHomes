@@ -21,9 +21,17 @@ import { SIGN_IN_CODE_SUBJECT } from "@avhomes/contracts";
 import type { Db } from "@avhomes/db";
 import { admit, completeOwnerInvite, ownerInviteStands, refusalBody, type Identity } from "../admit";
 import { activeDoor } from "../door";
+import { mailAvailable } from "../mail";
 import { setSessionCookie } from "../middleware";
-import { createSession } from "../repo/sessions";
-import { INVITE_CODE_RESEND_MS, INVITE_CODE_TTL_MS, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS } from "../schema";
+import { createSession, endAllSessions } from "../repo/sessions";
+import {
+  INVITE_CODE_RESEND_MS,
+  INVITE_CODE_TTL_MS,
+  LOGIN_IP_LIMIT,
+  LOGIN_WINDOW_MS,
+  RESET_CODE_RESEND_MS,
+  RESET_CODE_TTL_MS,
+} from "../schema";
 import { clearLimit, limit } from "../repo/ratelimit";
 import { burnPasswordTime, hashPassword, verifyPassword } from "../crypto";
 import {
@@ -32,6 +40,7 @@ import {
   newestOpenInvite,
   releaseInvite,
 } from "../repo/invites";
+import { consumeResetCode, clearResetCode, issueMailedResetCode } from "../repo/password-resets";
 import { isSuspendedPartner, setPartnerMain } from "../repo/partners";
 import { createUser, findCredentialByEmail, findUserByEmail, setPartnerRole, setPasswordHash } from "../repo/users";
 
@@ -93,12 +102,25 @@ const ClaimBody = z
   })
   .strict();
 const CodeBody = z.object({ email: email() }).strict();
+const ResetBody = z
+  .object({
+    email: email(),
+    // Length is the only rule, as in `ClaimBody`: a composition rule that forces a
+    // symbol produces one predictable symbol at the end of a short word.
+    password: z.string().min(12).max(400),
+    code: z.string().trim().regex(/^\d{6}$/, "six digits"),
+  })
+  .strict();
 
 const CODE_SENT = "If that address has an invite, a code is on its way. Check your email.";
 /* One answer for a wrong, expired, used up or never sent code, so the claim
    cannot be asked who is invited either. */
 const CODE_REFUSED =
   "That code is not right, or it has expired. Check the latest email, or send a new code.";
+/* The reset's own version, because "an invite" is the wrong noun to a colleague
+   who has had an account for years. Same shape, same reason: one answer for every
+   address, so the route cannot list the registered. */
+const RESET_SENT = "If that address has an account, a code is on its way. Check your email.";
 
 /** Shared tail: mint the session and set the cookie. */
 async function issueSession(
@@ -155,9 +177,25 @@ export function clerkRoutes(deps: { verifier?: ClerkVerifier } = {}): Hono<AppEn
  * Invite-only survives: `claim` spends an invite and sets the first password
  * through the same membership decision the Clerk door uses. Unlike Clerk it has
  * no verified address of its own, so the claim needs a code mailed to the
- * invited one first. There is no reset
- * flow, because a reset needs working mail and mail is optional here. The way
- * back in when the last owner is locked out is the bootstrap-owner script.
+ * invited one first.
+ *
+ * RULE — mailed password reset, added 2026-12-19.
+ *
+ * A reset is offered ONLY while the mailer can actually send. `mailAvailable()`
+ * is asked before a code is promised: with no provider the two reset routes
+ * refuse with 501 and `GET /auth/door` reports `mailResetAvailable: false`, so
+ * neither sign-in screen draws a "Forgot password?" link that would only strand
+ * somebody waiting for an email that was never sent. Mail is still optional here
+ * — this is the missing condition met, not argued away, and with mail off the
+ * door behaves exactly as it did before the rule.
+ *
+ * It covers partners, console staff and marketers alike, because all three are
+ * `users` rows reached through the same lookup: partners and staff sign in at
+ * /admin, marketers at /m, and one pair of routes serves both doors.
+ *
+ * The break-glass path is unchanged and still needed. `db:bootstrap-owner` remains
+ * the way back in when the LAST owner is locked out with mail off, since that
+ * person cannot mail themselves a code past an unconfigured provider.
  */
 export function passwordRoutes(deps: { mailer: Mailer }): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
@@ -309,6 +347,116 @@ export function passwordRoutes(deps: { mailer: Mailer }): Hono<AppEnv> {
       if (invite.acceptedAt != null) await releaseInvite(db, invite._id, invite.acceptedAt);
       throw err;
     }
+  });
+
+  /**
+   * Mails a reset code for the route below.
+   *
+   * The same 200 whether or not the address has an account, is closed, is
+   * suspended, or is inside the resend cooldown, so this cannot be used to list
+   * the registered — the rule `claim/code` already follows, kept identical here
+   * rather than reinvented.
+   */
+  routes.post("/auth/password/reset/code", async (c) => {
+    assertActive(c.req);
+    const { email: address } = await readJson(c, CodeBody);
+
+    /* The dated rule, asked before anything is written: no mail provider, no
+       mailed reset. Checked first so a deployment with mail off leaves the user
+       row untouched rather than holding a code nobody will ever see. */
+    if (!(await mailAvailable(deps.mailer))) {
+      throw new NotImplementedError(
+        "mail",
+        "a password reset needs a working mail provider; choose a mailbox in Settings, or set RESEND_API_KEY and MAIL_FROM",
+      );
+    }
+
+    const db = await currentDb(c);
+    await limit(db, `reset-code:${clientIp(c)}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS);
+
+    // A closed or suspended account is refused the same way an unknown address
+    // is: no code, and the identical answer. `issueMailedResetCode` re-checks
+    // `disabledAt` and the password in its filter, so a disable landing between
+    // these two statements cannot be raced past.
+    let code: string | null = null;
+    const found = await findUserByEmail(db, address);
+    if (found && found.disabledAt == null && !(await isSuspendedPartner(db, found.user.partnerId))) {
+      code = await issueMailedResetCode(db, found.user.id);
+    }
+    if (found && code) {
+      await trySend(
+        deps.mailer,
+        {
+          to: found.user.email,
+          /* Deliberately the claim's subject, not a new one. The mail console hides
+             every message carrying SIGN_IN_CODE_MARKER from anybody but the owner,
+             and a reworded subject stops matching it in silence. */
+          subject: SIGN_IN_CODE_SUBJECT,
+          text: [
+            `Your code is ${code}.`,
+            "",
+            `Enter it on the sign-in screen to choose a new password. It lasts ${RESET_CODE_TTL_MS / 60_000} minutes.`,
+            "",
+            "If you did not ask for this, ignore this email. Your current password stays as it is.",
+            "Nobody can change it without this code.",
+          ].join("\n"),
+        },
+        { requestId: c.get("requestId"), route: "POST /auth/password/reset/code" },
+      );
+    }
+    return c.json({ ok: true, detail: RESET_SENT, resendAfter: RESET_CODE_RESEND_MS / 1000 });
+  });
+
+  /**
+   * Spends a reset code and sets the new password.
+   *
+   * Not gated on `mailAvailable` the way the code route is: whoever reaches this
+   * one already has a code, which only exists because mail worked a minute ago.
+   * Refusing here would strand a person holding a valid code over a mailbox that
+   * went quiet mid-flow.
+   */
+  routes.post("/auth/password/reset", async (c) => {
+    assertActive(c.req);
+    const body = await readJson(c, ResetBody);
+
+    const db = await currentDb(c);
+    await limit(db, `reset:${clientIp(c)}`, LOGIN_IP_LIMIT, LOGIN_WINDOW_MS);
+
+    const found = await findUserByEmail(db, body.email);
+    // An unknown address and a closed one answer exactly as a wrong code does, so
+    // completing a reset cannot be asked who has an account either.
+    if (!found || found.disabledAt != null) {
+      throw new PreconditionFailedError("reset_code", { detail: CODE_REFUSED });
+    }
+    if (await isSuspendedPartner(db, found.user.partnerId)) {
+      return c.json({ ...refusalBody("suspended"), requestId: c.get("requestId") }, 403);
+    }
+    if (!(await consumeResetCode(db, found.user.id, body.code))) {
+      throw new PreconditionFailedError("reset_code", { detail: CODE_REFUSED });
+    }
+
+    try {
+      await setPasswordHash(db, found.user.id, await hashPassword(body.password));
+    } catch (err) {
+      // The code is spent and the password is not changed. Clearing the slot leaves
+      // the row coherent — no half-consumed code sitting on it with a cooldown
+      // running — so the person can simply ask for another one.
+      await clearResetCode(db, found.user.id);
+      throw err;
+    }
+
+    /* Every other device is signed out, and this one is signed in.
+       The reason a person resets a password is that they suspect the old one, and
+       a reset that left the old sessions alive would change the credential without
+       changing who holds it. `endAllSessions` runs BEFORE `issueSession` for that
+       reason: the other way round, the fresh cookie is deleted with the rest. */
+    await endAllSessions(db, found.user.id);
+    await clearLimit(db, `reset:${clientIp(c)}`, LOGIN_WINDOW_MS);
+    await issueSession(c, db, found.user.id);
+    // Same tail as login and claim: the middleware looked before anybody was
+    // signed in, so the route names the actor for the trail itself.
+    auditActor(c, found.user);
+    return c.json({ user: found.user });
   });
 
   /** Changing your own password. Requires the current one, even with a session. */

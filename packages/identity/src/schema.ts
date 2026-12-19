@@ -24,6 +24,26 @@ export interface UserDoc {
   updatedAt: number;
   /** Non-null means revoked. Sessions were destroyed with it. */
   disabledAt: number | null;
+  /**
+   * The mailed password-reset code. Same shape as the invite code on `InviteDoc`,
+   * and only ever written by `repo/password-resets.ts`.
+   *
+   * Optional rather than migrated: an account that has never asked for a reset has
+   * no key at all here, which every read below treats as "no code pending". Only
+   * the keyed HMAC of the six digits is kept, never the code.
+   *
+   * Present only while the deployment can actually mail (see the dated rule in
+   * `routes/doors.ts`): with no mail provider these fields stay empty forever,
+   * because a reset nobody can complete is worse than an absent one.
+   */
+  resetCodeHash?: string | null;
+  resetCodeExpiresAt?: number | null;
+  /** Guesses spent on the current code, the right one included. */
+  resetCodeAttempts?: number;
+  /** When a code was last mailed, for the resend cooldown. */
+  resetCodeSentAt?: number | null;
+  /** Mailed codes over the account's life. Never reset, so the cap holds. */
+  resetCodeSends?: number;
 }
 
 export interface SessionDoc {
@@ -106,6 +126,20 @@ export const INVITE_CODE_TTL_MS = 10 * 60 * 1000;
 export const INVITE_CODE_MAX_ATTEMPTS = 5;
 export const INVITE_CODE_RESEND_MS = 60 * 1000;
 export const INVITE_CODE_MAX_SENDS = 10;
+
+/**
+ * The password-reset code.
+ *
+ * Same guess budget as the invite code, and the same ten-minute life, but half
+ * the sends: an invite is one address joining once, while a reset can be asked
+ * for by anyone typing an address, and each ask is an email from this domain.
+ * Five is a person who lost two emails and a colleague who mistypes an address,
+ * and nothing for a script.
+ */
+export const RESET_CODE_TTL_MS = 10 * 60 * 1000;
+export const RESET_CODE_MAX_ATTEMPTS = 5;
+export const RESET_CODE_RESEND_MS = 60 * 1000;
+export const RESET_CODE_MAX_SENDS = 5;
 
 /**
  * Only re-write `expiresAt` when it has moved enough to matter. A write on every
