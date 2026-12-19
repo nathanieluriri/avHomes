@@ -5,6 +5,7 @@ import {
   currentDb,
   currentUser,
   deploymentOrigin,
+  getEnv,
   readJson,
   type AppEnv,
   type MailMessage,
@@ -38,15 +39,33 @@ import { readSettings, SignaturePrefsBody } from "./settings";
  */
 
 /*
- * Mail clients need absolute https image URLs. On Vercel that is the
- * deployment's own origin; off it (a local build, a script) there is no host
- * a recipient could reach, so the production alias serves the images.
+ * Mail clients need absolute https image URLs, so the origin a signature is
+ * built on has to be one a recipient can actually reach. On a request that is
+ * the deployment's own host. Off a request — a background send, a script, or
+ * any Worker where Vercel's host variables are never set — there is no host in
+ * hand, and the fallback below is all there is.
+ *
+ * RULE — the fallback names the live site, added 2026-12-19.
+ *
+ * It used to name `https://av-homes.vercel.app`, a Vercel-era alias. The app has
+ * since moved to Cloudflare on avhomesltd.com, and that alias now answers 402
+ * to every path, so every signature built off a request pointed its logo and
+ * its four contact icons at a dead server and recipients saw broken-image
+ * placeholders. The PNGs on avhomesltd.com were healthy throughout, at 200 and
+ * image/png: only the URL written into the mail was wrong.
+ *
+ * So the fallback reads `AVHOMES_SITE_ORIGIN`, which `wrangler.jsonc` sets and
+ * `src/lib/api-config.ts` already treats as the site's own address, and only
+ * then falls back to the production domain as a literal. Nothing here may be
+ * pinned to a deployment host that can be retired without a code change.
  */
-const PRODUCTION_ORIGIN = "https://av-homes.vercel.app";
+const LIVE_SITE_ORIGIN = "https://avhomesltd.com";
 
 export function signatureOrigin(req: { url: string } = { url: "" }): string {
   const origin = deploymentOrigin(req);
-  return /^https?:\/\//u.test(origin) ? origin : PRODUCTION_ORIGIN;
+  if (/^https?:\/\//u.test(origin)) return origin;
+  const configured = getEnv().AVHOMES_SITE_ORIGIN;
+  return /^https?:\/\//u.test(configured) ? configured : LIVE_SITE_ORIGIN;
 }
 
 interface PrefsRow {

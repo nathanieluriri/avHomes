@@ -34,6 +34,12 @@ export interface Env {
   /** Where a new enquiry is announced. Empty means "do not send". */
   ENQUIRY_NOTIFY_TO: string;
   /**
+   * The site's own public address, `https://avhomesltd.com` in production. A
+   * Worker var, read by anything that has to build an absolute URL with no
+   * request to take the host from. See `signatureOrigin`.
+   */
+  AVHOMES_SITE_ORIGIN: string;
+  /**
    * UNUSED. The bank-check provider and its key live in marketing settings now,
    * so an admin can change them without a deploy. Kept only so an existing
    * .env does not fail to parse; nothing reads it.
@@ -65,6 +71,7 @@ export function getEnv(): Env {
     MAIL_FROM: read("MAIL_FROM"),
     HOSTINGER_MAIL_API_KEY: read("HOSTINGER_MAIL_API_KEY"),
     ENQUIRY_NOTIFY_TO: read("ENQUIRY_NOTIFY_TO"),
+    AVHOMES_SITE_ORIGIN: read("AVHOMES_SITE_ORIGIN"),
     PAYSTACK_SECRET_KEY: read("PAYSTACK_SECRET_KEY"),
     NODE_ENV: read("NODE_ENV", "development"),
   };
