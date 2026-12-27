@@ -10,6 +10,7 @@ import { followTour } from "./done";
 import { Floater } from "./Floater";
 import { morph } from "./morph";
 import { Panel, type Draft } from "./Panel";
+import { readScreen } from "./screen";
 import { startersFor } from "./starters";
 import { useAssistant } from "./useAssistant";
 import "./loopy.css";
@@ -27,13 +28,18 @@ export function Loopy() {
   const assistant = useAssistant(pathname, () => ({
     path: pathname.slice(0, 200),
     screen: document.querySelector(".c-main h1, .m-hero__title, h1")?.textContent?.trim().slice(0, 120) || undefined,
+    text: readScreen(),
   }));
   const tour = useSyncExternalStore(subscribe, getState, getServerState);
   const [open, setOpen] = useState(false);
   const [wide, setWide] = useState(false);
   const [draft, setDraft] = useState<Draft>(NONE);
   const input = useRef<HTMLTextAreaElement>(null);
-  const focus = () => input.current?.focus({ preventScroll: true });
+  const onTouch = () => window.matchMedia("(pointer: coarse)").matches;
+  /* On a phone, typing starts with a tap, so the keyboard never opens by itself over the chat. */
+  const focus = () => {
+    if (!onTouch()) input.current?.focus({ preventScroll: true });
+  };
 
   /* A link inside an answer leads to a page the panel may be covering. */
   const [seen, setSeen] = useState(pathname);
@@ -82,6 +88,8 @@ export function Loopy() {
     if (blocked) setDraft({ text, quote });
     else {
       setDraft(NONE);
+      /* Puts the keyboard away, so the answer gets the whole screen. */
+      if (onTouch()) input.current?.blur();
       void assistant.ask(text, quote);
     }
     show();

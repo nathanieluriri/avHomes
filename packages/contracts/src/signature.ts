@@ -288,7 +288,7 @@ export function signatureHtmlToText(html: string): string {
     .replace(/<(style|head|title|script)\b[\s\S]*?<\/\1\s*>/giu, "")
     .replace(/<a\b[^>]*href=("|')(.*?)\1[^>]*>([\s\S]*?)<\/a>/giu, (_, __, href: string, label: string) => {
       const t = label.replace(/<[^>]+>/gu, "").trim();
-      return t === "" || href.endsWith(t) || href === `mailto:${t}` ? t || href : `${t} (${href})`;
+      return t === "" || href.endsWith(t) || /^tel:/iu.test(href) ? t || href : `${t} (${href})`;
     })
     .replace(/<(br|\/p|\/div|\/tr|\/h[1-6]|\/li)\b[^>]*>/giu, "\n")
     .replace(/<[^>]+>/gu, "")

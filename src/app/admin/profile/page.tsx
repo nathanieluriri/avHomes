@@ -17,6 +17,7 @@ import { useAsync, useSession } from "@/lib/admin/hooks";
 import ImagePicker from "@/components/admin/ImagePicker";
 import { SaveBar } from "@/components/admin/SaveBar";
 import { SignatureEditor } from "@/components/admin/mail/SignatureEditor";
+import { useSignatureSaved } from "@/components/admin/mail/signatureSaved";
 import { ConsoleNotificationsCard } from "@/components/admin/StayInTouch";
 import {
   Card,
@@ -127,6 +128,17 @@ function ProfileEditor({
   const person = { name: draft.displayName, title: draft.title, phone: draft.phone, email: user.email };
   const standard = signature ? renderSignature(person, signature.company) : null;
   const gaps = personSignatureGaps(person);
+
+  useSignatureSaved((saved) => {
+    if (saved.whose !== "mine") return;
+    setSigSaved(saved.prefs);
+    setSigDraft(saved.prefs);
+    const { user: next } = saved;
+    if (!next) return;
+    setUser(next);
+    setDraft((d) => ({ ...d, displayName: next.displayName, title: next.title, phone: next.phone }));
+    onSaved();
+  });
 
   function set<K extends keyof Draft>(key: K, value: Draft[K]) {
     setDraft((d) => ({ ...d, [key]: value }));

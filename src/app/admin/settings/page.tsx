@@ -26,6 +26,7 @@ import { MailDeliveryCard } from "@/components/admin/MailDeliveryCard";
 import { PushSettingsCard, UnsentMailCard } from "@/components/admin/PushSettingsCard";
 import { SaveBar } from "@/components/admin/SaveBar";
 import { SignatureEditor } from "@/components/admin/mail/SignatureEditor";
+import { useSignatureSaved } from "@/components/admin/mail/signatureSaved";
 import {
   Button,
   Card,
@@ -154,6 +155,12 @@ function SettingsEditor({ initial }: { initial: SiteSettings }) {
   const me = session.status === "signed-in" ? session.user : null;
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(toDraft(saved));
+
+  useSignatureSaved((next) => {
+    if (next.whose !== "team") return;
+    setSaved((s) => ({ ...s, emailSignature: next.emailSignature }));
+    setDraft((d) => ({ ...d, emailSignature: { ...d.emailSignature, team: next.emailSignature.team } }));
+  });
 
   function set<K extends keyof Draft>(key: K, value: Draft[K]) {
     setDraft((d) => ({ ...d, [key]: value }));

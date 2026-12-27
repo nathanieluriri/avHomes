@@ -1,4 +1,4 @@
-import type { AssistantBlock, AuthUser, Domain } from "@avhomes/contracts";
+import type { AssistantBlock, AuthUser, Domain, SignatureBlock } from "@avhomes/contracts";
 import type { z } from "zod";
 import type { PeriodArgs } from "./period";
 
@@ -24,6 +24,8 @@ export interface ToolScope {
   /** The one period the question names in plain words, which wins over what the model passes. */
   asked: PeriodArgs | null;
   read: Read;
+  /** Signatures drawn earlier in this chat, oldest first. */
+  drafts?: SignatureBlock[];
 }
 
 export interface ToolResult {

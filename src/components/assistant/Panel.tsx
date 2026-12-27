@@ -354,7 +354,7 @@ export function Panel({
   const fresh = () => {
     assistant.startNew();
     setView("chat");
-    window.setTimeout(() => input.current?.focus());
+    if (!window.matchMedia("(pointer: coarse)").matches) window.setTimeout(() => input.current?.focus());
   };
   const empty = messages.length === 0 && !status && !error;
   const last = messages[messages.length - 1];

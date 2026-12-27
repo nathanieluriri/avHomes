@@ -5,7 +5,7 @@ export interface AssistantAsk {
   chatId: string | null;
   question: string;
   quote: string | null;
-  page: { path?: string; screen?: string };
+  page: { path?: string; screen?: string; text?: string };
 }
 
 async function ask(body: AssistantAsk, signal: AbortSignal, onEvent: (event: AssistantEvent) => void): Promise<void> {
