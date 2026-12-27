@@ -10,6 +10,7 @@ import { followTour } from "./done";
 import { Floater } from "./Floater";
 import { morph } from "./morph";
 import { Panel, type Draft } from "./Panel";
+import { readScreen } from "./screen";
 import { startersFor } from "./starters";
 import { useAssistant } from "./useAssistant";
 import "./loopy.css";
@@ -27,6 +28,7 @@ export function Loopy() {
   const assistant = useAssistant(pathname, () => ({
     path: pathname.slice(0, 200),
     screen: document.querySelector(".c-main h1, .m-hero__title, h1")?.textContent?.trim().slice(0, 120) || undefined,
+    text: readScreen(),
   }));
   const tour = useSyncExternalStore(subscribe, getState, getServerState);
   const [open, setOpen] = useState(false);

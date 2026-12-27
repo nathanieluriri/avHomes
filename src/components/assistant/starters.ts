@@ -34,6 +34,7 @@ export function startersFor(role: Role, pathname: string): string[] {
                 : at("/admin/accounts")
                   ? [can("finance") && "How much do we owe marketers?", can("finance") && "Which plan payments are overdue?"]
                   : [];
+  if (at("/admin/profile")) here.push("Improve my email signature", "What is missing from my signature?");
   const more = [
     can("finance") && "How are sales doing this month?",
     can("enquiries") && "Which enquiries are waiting for a reply?",

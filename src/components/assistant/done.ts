@@ -20,6 +20,16 @@ function read(): readonly string[] {
   return done;
 }
 
+export function setDone(card: string, is: boolean): void {
+  done = [...read().filter((id) => id !== card), ...(is ? [card] : [])].slice(-KEPT);
+  try {
+    localStorage.setItem(KEY, JSON.stringify(done));
+  } catch {
+    /* Private mode: it stays done until the tab closes. */
+  }
+  listeners.forEach((tell) => tell());
+}
+
 /** The card a walkthrough was started from says Done once that walkthrough is finished. */
 export function followTour(card: string, tour: SpotlightGuideId): void {
   started = { card, tour };
@@ -29,14 +39,8 @@ subscribe(() => {
   const { notice, run } = getState();
   if (started && run && run.id !== started.tour) started = null;
   if (!started || notice?.kind !== "done" || notice.id !== started.tour) return;
-  done = [...read().filter((id) => id !== started?.card), started.card].slice(-KEPT);
+  setDone(started.card, true);
   started = null;
-  try {
-    localStorage.setItem(KEY, JSON.stringify(done));
-  } catch {
-    /* Private mode: it stays done until the tab closes. */
-  }
-  listeners.forEach((tell) => tell());
 });
 
 const listen = (tell: () => void) => {

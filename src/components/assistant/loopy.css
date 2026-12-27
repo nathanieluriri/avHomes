@@ -253,6 +253,9 @@
 .lp-guide li { counter-increment: step; display: flex; align-items: baseline; gap: 0.5rem; }
 .lp-guide li::before { content: counter(step); flex: none; min-width: 1rem; font-size: 0.75rem; font-variant-numeric: tabular-nums; color: var(--lp-muted); }
 .lp-guide__promise { margin-left: 0.75rem; font-size: 0.75rem; color: var(--lp-sub); }
+.lp-sign { display: grid; gap: 0.75rem; margin-top: 0.5rem; }
+.lp-sign__paper { min-width: 0; overflow: hidden; border-radius: 0.75rem; }
+.lp-sign__do { display: flex; align-items: center; gap: 0.75rem; }
 .lp-todo { display: grid; margin: 0; padding: 0; list-style: none; }
 .lp-todo li { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; padding: 0.75rem 0; }
 .lp-todo li + li { border-top: 1px solid var(--lp-line); }

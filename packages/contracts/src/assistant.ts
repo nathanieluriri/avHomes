@@ -1,4 +1,5 @@
 import type { SpotlightGuideId } from "./guides";
+import type { SignaturePrefs } from "./signature";
 
 /** What Loopy sends to the screen. Every figure here comes from the records, never from the model. */
 export const ASSISTANT_NAME = "Loopy";
@@ -6,6 +7,8 @@ export const QUESTIONS_PER_CHAT = 20;
 export const QUESTION_MAX = 500;
 export const QUOTE_MAX = 400;
 export const FEEDBACK_MAX = 500;
+/** How much of the page on screen goes along with a question. */
+export const SCREEN_MAX = 4_000;
 
 interface BlockHead {
   title: string;
@@ -53,7 +56,18 @@ export interface TodoBlock extends BlockHead {
   rows: { title: string; detail: string; guide: GuideLink | null }[];
 }
 
-export type AssistantBlock = StatsBlock | TableBlock | BarsBlock | DaysBlock | GuideBlock | TodoBlock;
+/** A signature Loopy drew. It is saved only when the person presses the button on it. */
+export interface SignatureBlock extends BlockHead {
+  kind: "signature";
+  whose: "mine" | "team";
+  prefs: SignaturePrefs;
+  html: string;
+  text: string;
+  /** Profile details that change along with it. */
+  details?: { name?: string; title?: string; phone?: string };
+}
+
+export type AssistantBlock = StatsBlock | TableBlock | BarsBlock | DaysBlock | GuideBlock | TodoBlock | SignatureBlock;
 
 export interface AssistantMessage {
   id: string;

@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { getCookie } from "hono/cookie";
 import { z } from "zod";
-import { FEEDBACK_MAX, QUESTIONS_PER_CHAT, QUESTION_MAX, QUOTE_MAX, isConsoleRole, isScopedRole, type AssistantEvent, type Role } from "@avhomes/contracts";
+import { FEEDBACK_MAX, QUESTIONS_PER_CHAT, QUESTION_MAX, QUOTE_MAX, SCREEN_MAX, isConsoleRole, isScopedRole, type AssistantEvent, type Role, type SignatureBlock } from "@avhomes/contracts";
 import { NotFoundError, currentDb, currentUser, pathParam, readJson, requestOrigin, str, type AppEnv } from "@avhomes/core";
 import { limit, requireAuth, sessionCookieName } from "@avhomes/identity";
 import { readMarketingSettings } from "@avhomes/marketing";
@@ -20,7 +20,7 @@ const AskBody = z
     chatId: str().max(100).nullish(),
     question: str().trim().min(1).max(QUESTION_MAX),
     quote: str().trim().max(QUOTE_MAX).nullish(),
-    page: z.object({ path: str().max(200).optional(), screen: str().max(120).optional() }).strict().default({}),
+    page: z.object({ path: str().max(200).optional(), screen: str().max(120).optional(), text: str().max(SCREEN_MAX).optional() }).strict().default({}),
   })
   .strict();
 
@@ -139,9 +139,10 @@ export function assistantRoutes(deps: AssistantRouteDeps): Hono<AppEnv> {
           try {
             const found = await answer({
               ai,
-              scope: { now, user, app: inApp, path, asked: askedPeriod(body.question, now), read },
+              scope: { now, user, app: inApp, path, asked: askedPeriod(body.question, now), read, drafts: history.flatMap((m) => m.blocks).filter((b): b is SignatureBlock => b.kind === "signature") },
               page: body.page,
               history,
+              chatId: chat.id,
               question,
               lessons: lessonsFor(question.text, await recentFeedback(db, user.id, isTeam(user.role))),
               onStatus: (text) => send({ type: "status", text }),

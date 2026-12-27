@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowRight, Check, Footprints } from "lucide-react";
 import type { AssistantBlock, BarsBlock, DaysBlock, GuideLink } from "@avhomes/contracts";
 import { useDone } from "./done";
+import { SignatureCard } from "./SignatureCard";
 
 /** Starts a walkthrough on the real screen, and gets the panel out of its way. */
 export const StartGuide = createContext<(card: string, guide: GuideLink) => void>(() => undefined);
@@ -147,6 +148,8 @@ function Body({ id, block }: { id: string; block: AssistantBlock }) {
           ))}
         </ul>
       );
+    case "signature":
+      return <SignatureCard id={id} block={block} />;
     case "stats":
       return (
         <dl className="lp-rows">
