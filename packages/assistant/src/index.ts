@@ -1,12 +1,1 @@
-export * from "./types";
-export * from "./policy";
-export * from "./broker";
-export * from "./repo";
-export * from "./actions";
-export * from "./agents";
-export * from "./skills";
-export * from "./surfaces";
-export * from "./listing";
-export * from "./tools";
-export * from "./chat";
-export * from "./http";
+export { assistantRoutes, type AssistantRouteDeps } from "./http";

@@ -32,7 +32,7 @@ import { ResponsiveMenu } from "./BottomSheet";
 import { ButtonLink, Spinner } from "./ui";
 import { SpotlightHost } from "./spotlight/Spotlight";
 import { ConsolePushKeeper, ConsoleWelcome } from "./StayInTouch";
-import { AssistantDock } from "@/components/assistant/AssistantDock";
+import { Loopy } from "@/components/assistant/Loopy";
 import { forgetThisDevice } from "@/lib/push";
 import "@/app/admin/console.css";
 
@@ -291,7 +291,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
       <>
         <div className="console min-h-[100dvh] bg-mist-50">{children}</div>
         <SpotlightHost />
-        <AssistantDock />
+        <Loopy />
       </>
     );
   }
@@ -521,7 +521,7 @@ export function ConsoleShell({ children }: { children: ReactNode }) {
     <>
       {frame}
       <SpotlightHost />
-      <AssistantDock />
+      <Loopy />
     </>
   );
 }

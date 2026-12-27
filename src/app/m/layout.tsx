@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { Loopy } from "@/components/assistant/Loopy";
 import { INSTALL_CAPTURE } from "@/lib/install-capture";
 import "./m.css";
 
@@ -52,6 +53,7 @@ export default function MarketerLayout({ children }: { children: ReactNode }) {
     <div className="m-app">
       <script dangerouslySetInnerHTML={{ __html: INSTALL_CAPTURE }} />
       {children}
+      <Loopy />
     </div>
   );
 }

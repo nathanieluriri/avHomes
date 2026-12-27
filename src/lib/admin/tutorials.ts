@@ -1,4 +1,4 @@
-import { hasDomain, type Domain, type Role, type TutorialId } from "@avhomes/contracts";
+import { SPOTLIGHT_GUIDES, hasDomain, type Domain, type Role, type TutorialId } from "@avhomes/contracts";
 import { NAV_ITEMS } from "@/components/admin/nav";
 import { ApiError, api } from "@/lib/admin/client";
 import { SPOTLIGHT_TOURS, type SpotlightTourId } from "@/lib/admin/spotlight-steps";
@@ -63,6 +63,11 @@ function entry(
   const tour = SPOTLIGHT_TOURS[id];
   if (tour.start !== tryHref) {
     throw new Error(`tutorials: ${id} opens ${tryHref}, but its walkthrough starts on ${tour.start}`);
+  }
+  // The server offers this walkthrough from its own table, so the two must match.
+  const shared = SPOTLIGHT_GUIDES[id];
+  if (shared.start !== tryHref || shared.requires.join() !== requires.join()) {
+    throw new Error(`tutorials: ${id} disagrees with SPOTLIGHT_GUIDES`);
   }
   return {
     id,

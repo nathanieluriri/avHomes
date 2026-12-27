@@ -1,127 +1,94 @@
-/** Shared wire contracts for the signed-in platform assistant. */
+import type { SpotlightGuideId } from "./guides";
 
-export type AssistantAgentId =
-  | "general"
-  | "listings"
-  | "enquiries"
-  | "content"
-  | "analytics"
-  | "marketing";
+/** What Loopy sends to the screen. Every figure here comes from the records, never from the model. */
+export const ASSISTANT_NAME = "Loopy";
+export const QUESTIONS_PER_CHAT = 20;
+export const QUESTION_MAX = 500;
+export const QUOTE_MAX = 400;
+export const FEEDBACK_MAX = 500;
 
-export type AssistantActionStatus =
-  | "proposed"
-  | "executing"
-  | "succeeded"
-  | "failed"
-  | "cancelled"
-  | "expired";
-
-export type AssistantRouteMethod = "GET" | "HEAD" | "POST" | "PATCH" | "PUT" | "DELETE";
-
-export interface AssistantAgentSummary {
-  id: AssistantAgentId;
-  label: string;
-  description: string;
+interface BlockHead {
+  title: string;
+  period: string;
+  note?: string;
 }
 
-export interface AssistantSkillSummary {
+export interface StatsBlock extends BlockHead {
+  kind: "stats";
+  rows: { label: string; value: string; change?: string; total?: boolean }[];
+}
+
+export interface TableBlock extends BlockHead {
+  kind: "table";
+  columns: { label: string; numeric?: boolean }[];
+  /** `to` opens the record the row is about. */
+  rows: { cells: string[]; to?: string }[];
+}
+
+export interface BarsBlock extends BlockHead {
+  kind: "bars";
+  rows: { name: string; size: number; value: string; sub?: string; to?: string }[];
+}
+
+export interface DaysBlock extends BlockHead {
+  kind: "days";
+  days: { day: string; size: number; value: string }[];
+}
+
+/** Loopy never changes anything. He hands over one of these and the person does it. */
+export interface GuideLink {
+  /** A walkthrough that points at each thing on the real screen. */
+  tour?: SpotlightGuideId;
+  to: string;
+}
+
+export interface GuideBlock extends BlockHead {
+  kind: "guide";
+  steps: string[];
+  guide: GuideLink;
+}
+
+export interface TodoBlock extends BlockHead {
+  kind: "todo";
+  rows: { title: string; detail: string; guide: GuideLink | null }[];
+}
+
+export type AssistantBlock = StatsBlock | TableBlock | BarsBlock | DaysBlock | GuideBlock | TodoBlock;
+
+export interface AssistantMessage {
   id: string;
-  label: string;
-  description: string;
-  userInvocable: boolean;
+  role: "user" | "assistant";
+  text: string;
+  quote: string | null;
+  blocks: AssistantBlock[];
+  /** False for answers from before every figure was checked. */
+  checked: boolean;
+  rating: "up" | "down" | null;
+  /** Why it was liked or disliked, in the person's own words. */
+  feedback: string | null;
+  createdAt: number;
 }
 
-export interface AssistantRoute {
-  id: string;
-  method: AssistantRouteMethod;
-  path: string;
-  description: string;
-  risk: "read" | "write";
-}
-
-export interface AssistantCapabilities {
-  agents: AssistantAgentSummary[];
-  skills: AssistantSkillSummary[];
-  routes: AssistantRoute[];
-  modelReady: boolean;
-}
-
-export interface AssistantThreadSummary {
+export interface AssistantChat {
   id: string;
   title: string;
-  agentId: AssistantAgentId;
   updatedAt: number;
-  active: boolean;
 }
 
-export interface AssistantStoredMessage {
-  id: string;
-  threadId: string;
-  role: "user" | "assistant";
-  parts: Array<Record<string, unknown>>;
-  metadata?: Record<string, unknown>;
-  createdAt: number;
-  sequence?: number;
+export interface AssistantUsage {
+  enabled: boolean;
+  /** Share of today's allowance used, 0 to 100. Never rounded down, and 100 only when it is really gone. */
+  you: number;
+  everyone: number;
+  /** Nothing more can be asked until it resets. */
+  spent: boolean;
+  /** About how many more questions fit today, from what recent ones really cost. */
+  questionsLeft: number;
+  resetsAt: number;
 }
 
-export interface AssistantThreadDetail extends AssistantThreadSummary {
-  messages: AssistantStoredMessage[];
-}
-
-export interface AssistantActionView {
-  id: string;
-  threadId: string;
-  agentId: AssistantAgentId;
-  toolId: string;
-  method: AssistantRouteMethod;
-  path: string;
-  summary: string;
-  details: string;
-  status: AssistantActionStatus;
-  expiresAt: number;
-  createdAt: number;
-  result?: unknown;
-  error?: string;
-  outcomeUnknown?: boolean;
-}
-
-export interface AssistantA2uiData {
-  messages: Array<Record<string, unknown>>;
-}
-
-export interface AssistantUIMessageMetadata {
-  createdAt?: number;
-  agentId?: AssistantAgentId;
-  totalUsage?: {
-    inputTokens?: number;
-    outputTokens?: number;
-    totalTokens?: number;
-  };
-}
-
-export interface AssistantChatRequest {
-  id: string;
-  trigger: "submit-message" | "regenerate-message";
-  messageId?: string;
-  message?: {
-    id: string;
-    role: "user";
-    parts: Array<Record<string, unknown>>;
-  };
-  agentId?: AssistantAgentId;
-}
-
-export interface AssistantA2uiActionRequest {
-  message: {
-    version: "1.0";
-    action: {
-      name: string;
-      surfaceId: string;
-      sourceComponentId: string;
-      timestamp: string;
-      context: Record<string, unknown>;
-    };
-  };
-  dataModel?: Record<string, unknown>;
-  threadId: string;
-}
+export type AssistantEvent =
+  | { type: "start"; chat: AssistantChat; question: AssistantMessage }
+  | { type: "status"; text: string }
+  | { type: "answer"; message: AssistantMessage; usage: AssistantUsage }
+  | { type: "error"; message: string; usage?: AssistantUsage };

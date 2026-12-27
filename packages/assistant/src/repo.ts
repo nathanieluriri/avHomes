@@ -1,341 +1,220 @@
-import { randomUUID } from "node:crypto";
-import type { MongoClient } from "mongodb";
 import { COLLECTIONS, collection, type Db } from "@avhomes/db";
-import { newId, NotFoundError, PreconditionFailedError } from "@avhomes/core";
-import type { AssistantAgentId, AssistantStoredMessage, AssistantThreadDetail, AssistantThreadSummary } from "@avhomes/contracts";
-import { redactAssistantValue } from "./policy";
-import type { MessageDoc, ThreadDoc } from "./types";
+import { newId } from "@avhomes/core";
+import { isAdminRole, type AssistantBlock, type AssistantChat, type AssistantMessage, type AssistantUsage, type Role } from "@avhomes/contracts";
+import { DAY_MS } from "./period";
 
-const ACTIVE_TURN_MS = 5 * 60 * 1000;
-const THREAD_HISTORY_BYTES = 250_000;
-const THREAD_HISTORY_SELECT_BYTES = 200_000;
-const MESSAGE_BYTES = 240_000;
-const METADATA_BYTES = 8_000;
-const encoder = new TextEncoder();
+/** Workers AI gives 10,000 free neurons a day. This keeps well inside it. */
+const DEFAULT_DAILY_NEURONS = 2_000;
+const CHATS_LISTED = 50;
+/** What a question costs until enough have been asked to know. */
+const USUAL_COST = 100;
+const ENOUGH_QUESTIONS = 5;
+/** Enough for one good question a few times a day, however many marketers there are. */
+const MARKETER_SHARE = 0.15;
 
-function byteLength(value: unknown): number {
-  return encoder.encode(JSON.stringify(value)).byteLength;
+interface UsageDoc {
+  _id: string;
+  day: string;
+  userId: string;
+  neurons: number;
+  questions: number;
+  refused?: boolean;
 }
 
-function persistedMetadata(metadata: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
-  if (!metadata) return undefined;
-  const safe = redactAssistantValue(metadata) as Record<string, unknown>;
-  if (byteLength(safe) <= METADATA_BYTES) return safe;
-  return { truncated: true, preview: JSON.stringify(safe).slice(0, 4000) };
+interface ThreadDoc {
+  _id: string;
+  userId: string;
+  agentId: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  activeAt: number | null;
+  archivedAt: number | null;
 }
 
-function persistedParts(parts: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
-  const safe = parts.map((part) => redactAssistantValue(part) as Record<string, unknown>);
-  if (byteLength(safe) <= MESSAGE_BYTES) return safe;
-  return [{
-    type: "text",
-    text: "This assistant response was too large to retain. Recent proposed actions remain available in the action list.",
-  }];
+interface MessageDoc {
+  _id: string;
+  threadId: string;
+  userId: string;
+  role: "user" | "assistant";
+  parts: Record<string, unknown>[];
+  metadata?: Record<string, unknown>;
+  createdAt: number;
 }
 
-function threads(db: Db) {
-  return collection<ThreadDoc>(db, COLLECTIONS.assistantThreads);
+interface FeedbackDoc {
+  _id: string;
+  threadId: string;
+  userId: string;
+  /** Left by AV Homes staff, whose reasons are shared with each other. */
+  team: boolean;
+  rating: "up" | "down";
+  reason: string | null;
+  question: string;
+  answer: string;
+  createdAt: number;
+  updatedAt: number;
 }
 
-function messages(db: Db) {
-  return collection<MessageDoc>(db, COLLECTIONS.assistantMessages);
-}
+const usage = (db: Db) => collection<UsageDoc>(db, COLLECTIONS.assistantUsage);
+const threads = (db: Db) => collection<ThreadDoc>(db, COLLECTIONS.assistantThreads);
+const messages = (db: Db) => collection<MessageDoc>(db, COLLECTIONS.assistantMessages);
+const feedback = (db: Db) => collection<FeedbackDoc>(db, COLLECTIONS.assistantFeedback);
 
-function summary(thread: ThreadDoc, now = Date.now()): AssistantThreadSummary {
+/** Workers AI counts its day in UTC, so this does too. */
+const utcDay = (now: number) => new Date(now).toISOString().slice(0, 10);
+
+const wholeAllowance = (): number => {
+  const set = Number(process.env.ASSISTANT_DAILY_NEURONS);
+  return set > 0 ? set : DEFAULT_DAILY_NEURONS;
+};
+
+/** Nobody but the owner and developers can use the whole day's allowance alone. */
+const ownAllowance = (role: Role): number => wholeAllowance() * (isAdminRole(role) ? 1 : role === "marketer" ? MARKETER_SHARE : 0.5);
+
+export async function readUsage(db: Db, a: { userId: string; role: Role; now: number; enabled: boolean }): Promise<AssistantUsage> {
+  const today = utcDay(a.now);
+  const rows = await usage(db).find({ day: { $gt: utcDay(a.now - 7 * DAY_MS) } }).toArray();
+  const todays = rows.filter((r) => r.day === today);
+  const sum = (list: UsageDoc[], key: "neurons" | "questions") => list.reduce((total, r) => total + r[key], 0);
+  const everyone = sum(todays, "neurons");
+  const you = sum(todays.filter((r) => r.userId === a.userId), "neurons");
+  const refused = todays.some((r) => r.refused === true);
+  const [mine, all] = [ownAllowance(a.role), wholeAllowance()];
+  const spent = refused || you >= mine || everyone >= all;
+  const share = (used: number, of: number) => (used >= of ? 100 : Math.max(0, Math.min(99, Math.ceil((used / of) * 100))));
+  const asked = sum(rows, "questions");
+  const each = asked >= ENOUGH_QUESTIONS ? Math.max(1, sum(rows, "neurons") / asked) : USUAL_COST;
   return {
-    id: thread._id,
-    title: thread.title,
-    agentId: thread.agentId,
-    updatedAt: thread.updatedAt,
-    active: thread.activeAt !== null && now - thread.activeAt < ACTIVE_TURN_MS,
+    enabled: a.enabled,
+    you: share(you, mine),
+    everyone: refused ? 100 : share(everyone, all),
+    spent,
+    questionsLeft: spent ? 0 : Math.max(1, Math.floor(Math.min(mine - you, all - everyone) / each)),
+    resetsAt: (Math.floor(a.now / DAY_MS) + 1) * DAY_MS,
   };
 }
 
-export async function createThread(
-  db: Db,
-  userId: string,
-  agentId: AssistantAgentId,
-  title = "New conversation",
-): Promise<ThreadDoc> {
-  const now = Date.now();
-  const thread: ThreadDoc = {
-    _id: newId("ath"),
-    userId,
-    agentId,
-    title: title.slice(0, 300),
-    createdAt: now,
-    updatedAt: now,
-    activeAt: null,
-    archivedAt: null,
-    messageSeq: 0,
-  };
-  await threads(db).insertOne(thread);
-  return thread;
-}
+const usageId = (userId: string, now: number) => `${utcDay(now)}:${userId}`;
 
-export async function getThread(db: Db, userId: string, threadId: string): Promise<ThreadDoc> {
-  const thread = await threads(db).findOne({ _id: threadId, userId, archivedAt: null });
-  if (!thread) throw new NotFoundError("assistant thread");
-  return thread;
-}
-
-export async function listThreads(db: Db, userId: string, limit = 40): Promise<AssistantThreadSummary[]> {
-  const rows = await threads(db)
-    .find({ userId, archivedAt: null })
-    .sort({ updatedAt: -1 })
-    .limit(Math.max(1, Math.min(limit, 100)))
-    .toArray();
-  const now = Date.now();
-  return rows.map((thread) => summary(thread, now));
-}
-
-const REPAIR_LEASE_MS = 30_000;
-
-async function acquireRepairLock(db: Db, userId: string, threadId: string): Promise<string> {
-  const owner = randomUUID();
-  for (let attempt = 0; attempt < 80; attempt++) {
-    const now = Date.now();
-    const locked = await threads(db).findOneAndUpdate(
-      {
-        _id: threadId,
-        userId,
-        $or: [
-          { sequenceRepairLeaseUntil: { $exists: false } },
-          { sequenceRepairLeaseUntil: { $lt: now } },
-        ],
-      },
-      { $set: { sequenceRepairOwner: owner, sequenceRepairLeaseUntil: now + REPAIR_LEASE_MS } },
-      { returnDocument: "after", projection: { sequenceRepairOwner: 1 } },
-    );
-    if (locked?.sequenceRepairOwner === owner) return owner;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  throw new PreconditionFailedError("assistant_sequence_repair_busy");
-}
-
-async function releaseRepairLock(db: Db, userId: string, threadId: string, owner: string): Promise<void> {
-  await threads(db).updateOne(
-    { _id: threadId, userId, sequenceRepairOwner: owner },
-    { $unset: { sequenceRepairOwner: "", sequenceRepairLeaseUntil: "" } },
+export async function addUsage(db: Db, a: { userId: string; now: number; neurons: number; questions: number }): Promise<void> {
+  await usage(db).updateOne(
+    { _id: usageId(a.userId, a.now) },
+    { $inc: { neurons: a.neurons, questions: a.questions }, $setOnInsert: { day: utcDay(a.now), userId: a.userId } },
+    { upsert: true },
   );
 }
 
-async function repairMessageSequences(db: Db, userId: string, threadId: string): Promise<void> {
-  const owner = await acquireRepairLock(db, userId, threadId);
-  const client = (db as unknown as { client: MongoClient }).client;
-  try {
-    await client.withSession(async (session) => {
-      while (true) {
-        const repaired = await session.withTransaction(async () => {
-          const now = Date.now();
-          const lock = await threads(db).findOne(
-            { _id: threadId, userId, sequenceRepairOwner: owner, sequenceRepairLeaseUntil: { $gt: now } },
-            { session, projection: { _id: 1 } },
-          );
-          if (!lock) throw new PreconditionFailedError("assistant_sequence_repair_lost");
-          const renewed = await threads(db).updateOne(
-            { _id: threadId, userId, sequenceRepairOwner: owner, sequenceRepairLeaseUntil: { $gt: now } },
-            { $set: { sequenceRepairLeaseUntil: now + REPAIR_LEASE_MS } },
-            { session },
-          );
-          if (renewed.matchedCount !== 1) throw new PreconditionFailedError("assistant_sequence_repair_lost");
-          const missing = await messages(db)
-            .find({ threadId, userId, sequence: { $exists: false } }, { projection: { _id: 1 }, session })
-            .sort({ $natural: 1 })
-            .limit(500)
-            .toArray();
-          if (missing.length === 0) return 0;
-          const advanced = await threads(db).findOneAndUpdate(
-            { _id: threadId, userId, sequenceRepairOwner: owner, sequenceRepairLeaseUntil: { $gt: Date.now() } },
-            { $inc: { messageSeq: missing.length } },
-            { session, returnDocument: "after", projection: { messageSeq: 1 } },
-          );
-          if (!advanced) throw new PreconditionFailedError("assistant_sequence_repair_lost");
-          const firstSequence = advanced.messageSeq - missing.length + 1;
-          await messages(db).bulkWrite(
-            missing.map((row, index) => ({
-              updateOne: { filter: { _id: row._id, threadId, userId, sequence: { $exists: false } }, update: { $set: { sequence: firstSequence + index } } },
-            })),
-            { session, ordered: false },
-          );
-          return missing.length;
-        });
-        if (repaired === 0) break;
-      }
-    });
-  } finally {
-    await releaseRepairLock(db, userId, threadId, owner);
-  }
+/** The AI service said the day's free allowance is gone, whatever our own count says. */
+export async function markRefused(db: Db, userId: string, now: number): Promise<void> {
+  await usage(db).updateOne({ _id: usageId(userId, now) }, { $set: { refused: true } });
 }
 
-export async function readThread(db: Db, userId: string, threadId: string): Promise<AssistantThreadDetail> {
-  const thread = await getThread(db, userId, threadId);
-  await repairMessageSequences(db, userId, threadId);
-  const sized = await messages(db).aggregate<{ _id: string; size: number }>([
-    { $match: { threadId, userId, sequence: { $type: "number" } } },
-    { $sort: { sequence: -1 } },
-    { $limit: 500 },
-    { $project: { _id: 1, size: { $bsonSize: "$$ROOT" } } },
-  ]).toArray();
-  const ids: string[] = [];
-  let selectedBytes = 0;
-  for (const row of sized) {
-    if (selectedBytes + row.size > THREAD_HISTORY_SELECT_BYTES) continue;
-    ids.push(row._id);
-    selectedBytes += row.size;
-  }
-  const byId = new Map<string, MessageDoc>();
-  for (let offset = 0; offset < ids.length; offset += 20) {
-    const batch = await messages(db).find({ _id: { $in: ids.slice(offset, offset + 20) }, threadId, userId }).toArray();
-    for (const row of batch) byId.set(row._id, row);
-  }
-  const rows: MessageDoc[] = [];
-  let bytes = 0;
-  for (const id of ids) {
-    const row = byId.get(id);
-    if (!row) continue;
-    const safeParts = row.parts.map((part) => redactAssistantValue(part) as Record<string, unknown>);
-    const safeMetadata = persistedMetadata(row.metadata);
-    const size = byteLength({ parts: safeParts, metadata: safeMetadata ?? null });
-    if (bytes + size > THREAD_HISTORY_BYTES) continue;
-    rows.push({ ...row, parts: safeParts, metadata: safeMetadata });
-    bytes += size;
-  }
-  rows.reverse();
+const toChat = (doc: ThreadDoc): AssistantChat => ({ id: doc._id, title: doc.title, updatedAt: doc.updatedAt });
+
+/** Answers from the assistant before Loopy kept other kinds of part, so only their words come across. */
+const toMessage = (doc: MessageDoc, reason: string | null): AssistantMessage => {
+  const text = doc.parts.flatMap((p) => (p.type === "text" && typeof p.text === "string" ? [p.text] : [])).join("\n").trim();
+  const quote = doc.parts.find((p) => p.type === "quote")?.text;
+  const { checked, rating } = doc.metadata ?? {};
   return {
-    ...summary(thread),
-    messages: rows.map(
-      (row): AssistantStoredMessage => ({
-        id: row._id,
-        threadId: row.threadId,
-        role: row.role,
-        parts: row.parts.map((part) => redactAssistantValue(part) as Record<string, unknown>),
-        metadata: persistedMetadata(row.metadata),
-        createdAt: row.createdAt,
-        sequence: row.sequence,
-      }),
-    ),
+    id: doc._id,
+    role: doc.role,
+    text: text || (doc.role === "assistant" ? "This older answer can no longer be shown." : ""),
+    quote: typeof quote === "string" ? quote : null,
+    blocks: doc.parts.flatMap((p) => (p.type === "block" ? [p.block as AssistantBlock] : [])),
+    checked: doc.role === "user" || checked === true,
+    rating: rating === "up" || rating === "down" ? rating : null,
+    feedback: reason,
+    createdAt: doc.createdAt,
   };
+};
+
+export async function listChats(db: Db, userId: string): Promise<AssistantChat[]> {
+  const docs = await threads(db).find({ userId, archivedAt: null }).sort({ updatedAt: -1 }).limit(CHATS_LISTED).toArray();
+  return docs.map(toChat);
 }
 
-export async function claimThread(db: Db, userId: string, threadId: string): Promise<boolean> {
-  const now = Date.now();
-  const result = await threads(db).updateOne(
-    {
-      _id: threadId,
-      userId,
-      archivedAt: null,
-      $or: [{ activeAt: null }, { activeAt: { $lt: now - ACTIVE_TURN_MS } }],
-    },
-    { $set: { activeAt: now, updatedAt: now } },
-  );
-  return result.modifiedCount === 1;
+export async function findChat(db: Db, userId: string, id: string): Promise<AssistantChat | null> {
+  const doc = await threads(db).findOne({ _id: id, userId, archivedAt: null });
+  return doc ? toChat(doc) : null;
 }
 
-export async function releaseThread(db: Db, userId: string, threadId: string): Promise<void> {
-  await threads(db).updateOne({ _id: threadId, userId }, { $set: { activeAt: null, updatedAt: Date.now() } });
+export async function startChat(db: Db, userId: string, title: string, now: number): Promise<AssistantChat> {
+  const doc: ThreadDoc = { _id: newId("ath"), userId, agentId: "general", title, createdAt: now, updatedAt: now, activeAt: null, archivedAt: null };
+  await threads(db).insertOne(doc);
+  return toChat(doc);
 }
 
-export async function setThreadAgent(db: Db, userId: string, threadId: string, agentId: AssistantAgentId): Promise<void> {
-  await threads(db).updateOne({ _id: threadId, userId }, { $set: { agentId, updatedAt: Date.now() } });
-}
-
-export async function touchThread(db: Db, userId: string, threadId: string, title?: string): Promise<void> {
-  const set: Record<string, unknown> = { updatedAt: Date.now() };
-  if (title && title.trim()) set.title = title.trim().slice(0, 300);
-  await threads(db).updateOne({ _id: threadId, userId }, { $set: set });
-}
-
-export async function deleteMessagesFrom(
-  db: Db,
-  userId: string,
-  threadId: string,
-  messageId: string,
-): Promise<boolean> {
-  const target = await messages(db).findOne({ _id: messageId, threadId, userId });
-  if (!target) return false;
-  await repairMessageSequences(db, userId, threadId);
-  const ordered = await messages(db).aggregate<{ _id: string }>([
-    { $match: { threadId, userId, sequence: { $type: "number" } } },
-    { $sort: { sequence: 1 } },
-    { $project: { _id: 1 } },
-  ]).toArray();
-  const targetIndex = ordered.findIndex((row) => row._id === messageId);
-  if (targetIndex === -1) return false;
-  const suffix = ordered.slice(target.role === "assistant" ? targetIndex : targetIndex + 1).map((row) => row._id);
-  for (let offset = 0; offset < suffix.length; offset += 500) {
-    await messages(db).deleteMany({ _id: { $in: suffix.slice(offset, offset + 500) }, threadId, userId });
-  }
-  await touchThread(db, userId, threadId);
+export async function deleteChat(db: Db, userId: string, id: string): Promise<boolean> {
+  const { deletedCount } = await threads(db).deleteOne({ _id: id, userId });
+  if (deletedCount === 0) return false;
+  await Promise.all([messages(db).deleteMany({ threadId: id, userId }), feedback(db).deleteMany({ threadId: id, userId })]);
   return true;
 }
 
-export async function appendMessage(
-  db: Db,
-  userId: string,
-  threadId: string,
-  role: "user" | "assistant",
-  parts: Array<Record<string, unknown>>,
-  metadata?: Record<string, unknown>,
-  id?: string,
-): Promise<MessageDoc> {
-  await repairMessageSequences(db, userId, threadId);
-  const now = Date.now();
-  const advanced = await threads(db).findOneAndUpdate(
-    { _id: threadId, userId },
-    { $inc: { messageSeq: 1 }, $set: { updatedAt: now } },
-    { returnDocument: "after", projection: { messageSeq: 1 } },
-  );
-  if (!advanced) throw new NotFoundError("assistant thread");
-  const row: MessageDoc = {
-    _id: id ?? newId("amsg"),
-    threadId,
-    userId,
-    role,
-    parts: persistedParts(parts),
-    ...(metadata ? { metadata: persistedMetadata(metadata) } : {}),
-    createdAt: now,
-    sequence: advanced.messageSeq,
-  };
-  try {
-    await messages(db).insertOne(row);
-  } catch (error) {
-    if ((error as { code?: number }).code !== 11000) throw error;
-    const existing = await messages(db).findOne({ _id: row._id, userId, threadId });
-    if (existing) return existing;
-    throw error;
-  }
-  await touchThread(db, userId, threadId);
-  return row;
+export async function listMessages(db: Db, userId: string, chatId: string): Promise<AssistantMessage[]> {
+  const [docs, notes] = await Promise.all([
+    messages(db).find({ threadId: chatId, userId }).sort({ createdAt: 1, role: -1 }).toArray(),
+    feedback(db).find({ threadId: chatId, userId }).toArray(),
+  ]);
+  const reasons = new Map(notes.map((n) => [n._id, n.reason]));
+  return docs.map((doc) => toMessage(doc, reasons.get(doc._id) ?? null));
 }
 
-export async function appendMessages(
-  db: Db,
-  userId: string,
-  threadId: string,
-  rows: Array<{ role: "user" | "assistant"; parts: Array<Record<string, unknown>>; metadata?: Record<string, unknown> }>,
-): Promise<void> {
-  if (rows.length === 0) return;
-  await repairMessageSequences(db, userId, threadId);
-  const now = Date.now();
-  const advanced = await threads(db).findOneAndUpdate(
-    { _id: threadId, userId },
-    { $inc: { messageSeq: rows.length }, $set: { updatedAt: now } },
-    { returnDocument: "after", projection: { messageSeq: 1 } },
+export async function saveMessage(db: Db, userId: string, chatId: string, m: Omit<AssistantMessage, "id" | "rating" | "feedback">): Promise<AssistantMessage> {
+  const doc: MessageDoc = {
+    _id: newId("amsg"),
+    threadId: chatId,
+    userId,
+    role: m.role,
+    parts: [...(m.quote ? [{ type: "quote", text: m.quote }] : []), { type: "text", text: m.text }, ...m.blocks.map((block) => ({ type: "block", block }))],
+    metadata: { checked: m.checked },
+    createdAt: m.createdAt,
+  };
+  await messages(db).insertOne(doc);
+  await threads(db).updateOne({ _id: chatId, userId }, { $set: { updatedAt: m.createdAt } });
+  return { id: doc._id, rating: null, feedback: null, ...m };
+}
+
+export async function rateMessage(db: Db, a: { userId: string; team: boolean; id: string; rating: AssistantMessage["rating"]; reason?: string | null; now: number }): Promise<boolean> {
+  const doc = await messages(db).findOne({ _id: a.id, userId: a.userId, role: "assistant" });
+  if (!doc) return false;
+  if (a.rating === null) {
+    await Promise.all([messages(db).updateOne({ _id: a.id }, { $unset: { "metadata.rating": "" } }), feedback(db).deleteOne({ _id: a.id })]);
+    return true;
+  }
+  const [question, before] = await Promise.all([
+    messages(db).findOne({ threadId: doc.threadId, userId: a.userId, role: "user", createdAt: { $lte: doc.createdAt } }, { sort: { createdAt: -1 } }),
+    feedback(db).findOne({ _id: a.id }),
+  ]);
+  /* A reason belongs to the vote it was given with, so switching from up to down starts it again. */
+  const reason = a.reason !== undefined ? a.reason : before?.rating === a.rating ? before.reason : null;
+  await messages(db).updateOne({ _id: a.id }, { $set: { "metadata.rating": a.rating } });
+  await feedback(db).updateOne(
+    { _id: a.id },
+    {
+      $set: { rating: a.rating, reason, updatedAt: a.now },
+      $setOnInsert: { threadId: doc.threadId, userId: a.userId, team: a.team, question: question ? toMessage(question, null).text : "", answer: toMessage(doc, null).text, createdAt: a.now },
+    },
+    { upsert: true },
   );
-  if (!advanced) throw new NotFoundError("assistant thread");
-  const firstSequence = advanced.messageSeq - rows.length + 1;
-  await messages(db).insertMany(
-    rows.map((row, index) => ({
-      _id: newId("amsg"),
-      threadId,
-      userId,
-      role: row.role,
-      parts: persistedParts(row.parts),
-      ...(row.metadata ? { metadata: persistedMetadata(row.metadata) } : {}),
-      createdAt: now,
-      sequence: firstSequence + index,
-    })),
-  );
-  await touchThread(db, userId, threadId);
+  return true;
+}
+
+export interface Lesson {
+  rating: "up" | "down";
+  reason: string | null;
+  mine: boolean;
+  question: string;
+  answer: string;
+}
+
+/** The latest feedback. Other people's questions and answers stay with them: staff share only their reasons, and only with staff. */
+export async function recentFeedback(db: Db, userId: string, team: boolean): Promise<Lesson[]> {
+  const docs = await feedback(db).find(team ? { $or: [{ team: true, reason: { $ne: null } }, { userId }] } : { userId }).sort({ updatedAt: -1 }).limit(60).toArray();
+  return docs.map((d) => {
+    const mine = d.userId === userId;
+    return { rating: d.rating, reason: d.reason, mine, question: mine ? d.question : "", answer: mine ? d.answer : "" };
+  });
 }

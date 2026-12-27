@@ -1,314 +1,176 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { getCookie } from "hono/cookie";
 import { z } from "zod";
-import { ActionMessageSchema } from "@a2ui/web_core/v1_0";
-import { createUIMessageStreamResponse, type UIMessage } from "ai";
-import {
-  BadRequestError,
-  NotImplementedError,
-  PreconditionFailedError,
-  readJson,
-  type AppEnv,
-} from "@avhomes/core";
-import { limit, requireAuth } from "@avhomes/identity";
-import type { AssistantAgentId } from "@avhomes/contracts";
-import { AGENTS, agentSummary, isAgentId } from "./agents";
-import { cancelAction, confirmAction, listActions } from "./actions";
-import { streamAssistantTurn } from "./chat";
-import { submitListingDraft } from "./listing";
-import { buildRouteCatalog, redactAssistantValue } from "./policy";
-import {
-  appendMessage,
-  claimThread,
-  createThread,
-  deleteMessagesFrom,
-  getThread,
-  listThreads,
-  readThread,
-  releaseThread,
-  setThreadAgent,
-  touchThread,
-} from "./repo";
-import { SKILLS, skillCatalog } from "./skills";
-import { resultSurface } from "./surfaces";
-import type { DispatchToApp } from "./broker";
-import type { AppRoute } from "./types";
+import { FEEDBACK_MAX, QUESTIONS_PER_CHAT, QUESTION_MAX, QUOTE_MAX, isConsoleRole, isScopedRole, type AssistantEvent, type Role } from "@avhomes/contracts";
+import { NotFoundError, currentDb, currentUser, pathParam, readJson, requestOrigin, str, type AppEnv } from "@avhomes/core";
+import { limit, requireAuth, sessionCookieName } from "@avhomes/identity";
+import { answer } from "./answer";
+import { lessonsFor } from "./lessons";
+import { askedPeriod } from "./period";
+import { addUsage, deleteChat, findChat, listChats, listMessages, markRefused, rateMessage, readUsage, recentFeedback, saveMessage, startChat } from "./repo";
+import { ReadError, type Read } from "./scope";
+
+const TITLE_MAX = 60;
+const RESERVED_NEURONS = 100;
+const BASE = "/assistant";
+
+const AskBody = z
+  .object({
+    chatId: str().max(100).nullish(),
+    question: str().trim().min(1).max(QUESTION_MAX),
+    quote: str().trim().max(QUOTE_MAX).nullish(),
+    page: z.object({ path: str().max(200).optional(), screen: str().max(120).optional() }).strict().default({}),
+  })
+  .strict();
 
 export interface AssistantRouteDeps {
-  dispatchToApp: DispatchToApp;
-  appRoutes: () => readonly AppRoute[];
+  /** The whole app, so a read goes through the same checks a screen's own request does. */
+  dispatchToApp: (request: Request) => Promise<Response>;
 }
 
-const userPartSchema = z.object({
-  type: z.literal("text"),
-  text: z.string().min(1).max(8000),
-}).strict();
+const usageFor = async (c: Context<AppEnv>, now: number) => {
+  const { id: userId, role } = currentUser(c);
+  return readUsage(await currentDb(c), { userId, role, now, enabled: Boolean(c.get("ai")) });
+};
 
-const chatSchema = z.object({
-  id: z.string().min(1).max(100),
-  trigger: z.enum(["submit-message", "regenerate-message"]),
-  messageId: z.string().max(100).optional(),
-  message: z.object({
-    id: z.string().min(1).max(100),
-    role: z.literal("user"),
-    parts: z.array(userPartSchema).min(1).max(20),
-  }).optional(),
-  agentId: z.string().optional(),
-}).strict();
+const isTeam = (role: Role) => isConsoleRole(role) && !isScopedRole(role);
 
-const threadSchema = z.object({ agentId: z.string().optional() }).strict();
+/** GET only, with the person's own session, so Loopy can never see or do more than they can. */
+const readerFor = (c: Context<AppEnv>, deps: AssistantRouteDeps): Read => {
+  const cookie = `${sessionCookieName()}=${getCookie(c, sessionCookieName()) ?? ""}`;
+  const origin = requestOrigin(c.req);
+  return async <T>(path: string, query: Record<string, string | number | undefined> = {}) => {
+    const url = new URL(`/api${path}`, origin);
+    for (const [key, value] of Object.entries(query)) if (value !== undefined) url.searchParams.set(key, String(value));
+    const res = await deps.dispatchToApp(new Request(url, { headers: { cookie } }));
+    if (!res.ok) throw new ReadError(res.status);
+    return (await res.json()) as T;
+  };
+};
 
-const a2uiActionSchema = z.object({
-  message: ActionMessageSchema,
-  dataModel: z.record(z.string(), z.unknown()).optional(),
-  threadId: z.string().min(1).max(100),
-}).strict();
-
-function replaceSurface(surfaceId: string, messages: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
-  return [{ version: "1.0", deleteSurface: { surfaceId } }, ...messages];
-}
-
-function textOf(parts: Array<Record<string, unknown>>): string {
-  return parts
-    .filter((part) => part.type === "text" && typeof part.text === "string")
-    .map((part) => part.text as string)
-    .join("\n")
-    .trim();
-}
-
-function availableAgents(role: string): AssistantAgentId[] {
-  return role === "marketer" ? ["general", "marketing"] : (Object.keys(AGENTS) as AssistantAgentId[]);
-}
-
-function selectedAgent(value: string | undefined, role: string, fallback: AssistantAgentId): AssistantAgentId {
-  const candidate = value ?? fallback;
-  if (!isAgentId(candidate) || !availableAgents(role).includes(candidate)) {
-    throw new BadRequestError("unknown assistant agent");
-  }
-  return candidate;
-}
-
-function storedToUi(messages: Awaited<ReturnType<typeof readThread>>["messages"]): UIMessage[] {
-  const bounded: typeof messages = [];
-  let bytes = 0;
-  for (const message of [...messages].reverse()) {
-    const size = new TextEncoder().encode(JSON.stringify(message.parts)).byteLength;
-    if (bytes + size > 200_000) continue;
-    bytes += size;
-    bounded.unshift(message);
-  }
-  return bounded.map((message) => ({
-    id: message.id,
-    role: message.role,
-    parts: message.parts,
-  })) as UIMessage[];
-}
-
+/** Loopy. Open to everyone signed in: every read asks what this person may see. */
 export function assistantRoutes(deps: AssistantRouteDeps): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
-
-  app.use("/assistant/*", async (c, next) => {
-    c.header("cache-control", "no-store, private");
+  const auth = requireAuth();
+  app.use(`${BASE}/*`, async (c, next) => {
     await next();
-  });
-  app.use("/assistant/*", requireAuth());
-
-  app.get("/assistant/capabilities", async (c) => {
-    const user = c.get("user");
-    if (!user) throw new BadRequestError("assistant session is required");
-    const routes = buildRouteCatalog(deps.appRoutes(), user);
-    return c.json({
-      agents: availableAgents(user.role).map(agentSummary),
-      skills: skillCatalog(Object.keys(SKILLS)),
-      routes,
-      modelReady: Boolean(c.get("ai")),
-    });
+    c.res.headers.set("cache-control", "no-store, private, no-transform");
   });
 
-  app.get("/assistant/threads", async (c) => {
-    const user = c.get("user");
-    if (!user) throw new BadRequestError("assistant session is required");
-    return c.json({ threads: await listThreads(await c.get("dbFactory")(), user.id) });
+  const ownChat = async (c: Context<AppEnv>, id: string) => {
+    const chat = await findChat(await currentDb(c), currentUser(c).id, id);
+    if (!chat) throw new NotFoundError(`chat ${id}`);
+    return chat;
+  };
+
+  app.get(`${BASE}/usage`, auth, async (c) => c.json({ usage: await usageFor(c, Date.now()), role: currentUser(c).role }));
+
+  app.get(`${BASE}/chats`, auth, async (c) => c.json({ chats: await listChats(await currentDb(c), currentUser(c).id) }));
+
+  app.get(`${BASE}/chats/:id`, auth, async (c) => {
+    const chat = await ownChat(c, pathParam(c, "id"));
+    return c.json({ chat, messages: await listMessages(await currentDb(c), currentUser(c).id, chat.id) });
   });
 
-  app.post("/assistant/threads", async (c) => {
-    const user = c.get("user");
-    const sessionId = c.get("sessionId");
-    if (!user || !sessionId) throw new BadRequestError("assistant session is required");
-    const body = await readJson(c, threadSchema, 16_000);
-    const agentId = selectedAgent(body.agentId, user.role, "general");
-    const thread = await createThread(await c.get("dbFactory")(), user.id, agentId);
-    return c.json({ thread }, 201);
+  app.delete(`${BASE}/chats/:id`, auth, async (c) => {
+    const id = pathParam(c, "id");
+    if (!(await deleteChat(await currentDb(c), currentUser(c).id, id))) throw new NotFoundError(`chat ${id}`);
+    return c.json({ ok: true });
   });
 
-  app.get("/assistant/threads/:id", async (c) => {
-    const user = c.get("user");
-    if (!user) throw new BadRequestError("assistant session is required");
-    const id = c.req.param("id");
-    return c.json({ thread: await readThread(await c.get("dbFactory")(), user.id, id) });
+  app.put(`${BASE}/messages/:id/rating`, auth, async (c) => {
+    const id = pathParam(c, "id");
+    const { rating, reason } = await readJson(c, z.object({ rating: z.enum(["up", "down"]).nullable(), reason: str().trim().max(FEEDBACK_MAX).optional() }).strict());
+    const saved = await rateMessage(await currentDb(c), { userId: currentUser(c).id, team: isTeam(currentUser(c).role), id, rating, reason: reason === undefined ? undefined : reason || null, now: Date.now() });
+    if (!saved) throw new NotFoundError(`answer ${id}`);
+    return c.json({ ok: true });
   });
 
-  app.post("/assistant/chat", async (c) => {
-    const user = c.get("user");
-    const sessionId = c.get("sessionId");
+  app.post(`${BASE}/ask`, auth, async (c) => {
+    const body = await readJson(c, AskBody);
+    const db = await currentDb(c);
+    const user = currentUser(c);
+    const now = Date.now();
     const ai = c.get("ai");
-    if (!user || !sessionId) throw new BadRequestError("assistant session is required");
-    if (!ai) throw new NotImplementedError("assistant", "the Cloudflare Workers AI binding is not configured");
-    const db = await c.get("dbFactory")();
-    await limit(db, `assistant:user:${user.id}`, 30, 60_000);
-    await limit(db, `assistant:day:${user.id}`, 200, 86_400_000);
-    await limit(db, "assistant:global", 300, 60_000);
-    const contentLength = Number(c.req.header("content-length") ?? "0");
-    if (contentLength > 64_000) throw new BadRequestError("assistant request is too large");
+    if (!ai) return c.json({ error: "assistant_off" }, 503);
+    await limit(db, `assistant:${user.id}`, 10, 60_000);
 
-    const body = await readJson(c, chatSchema, 64_000);
-    if (JSON.stringify(body).length > 64_000) throw new BadRequestError("assistant request is too large");
-    const thread = await getThread(db, user.id, body.id);
-    const agentId = selectedAgent(body.agentId, user.role, thread.agentId);
-    if (agentId !== thread.agentId) await setThreadAgent(db, user.id, thread._id, agentId);
-    if (!(await claimThread(db, user.id, thread._id))) {
-      throw new PreconditionFailedError("assistant_thread_busy");
-    }
+    const before = await usageFor(c, now);
+    if (before.spent) return c.json({ error: "assistant_limit", usage: before }, 409);
+    const known = body.chatId ? await ownChat(c, body.chatId) : null;
+    const history = known ? await listMessages(db, user.id, known.id) : [];
+    if (history.filter((m) => m.role === "user").length >= QUESTIONS_PER_CHAT) return c.json({ error: "chat_full" }, 409);
 
-    try {
-      let regenerateTargetFound = true;
-      if (body.trigger === "regenerate-message") {
-        if (!body.messageId) throw new BadRequestError("regenerate requires a messageId");
-        regenerateTargetFound = await deleteMessagesFrom(db, user.id, thread._id, body.messageId);
-      }
-      if (body.message && (body.trigger === "submit-message" || !regenerateTargetFound)) {
-        await appendMessage(db, user.id, thread._id, "user", body.message.parts, { agentId }, body.message.id);
-        const text = textOf(body.message.parts);
-        if (thread.title === "New conversation" && text) await touchThread(db, user.id, thread._id, text.slice(0, 80));
-      }
-      const detail = await readThread(db, user.id, thread._id);
-      const messages = storedToUi(detail.messages);
-      const routes = buildRouteCatalog(deps.appRoutes(), user);
-      const stream = await streamAssistantTurn(
-        c,
-        {
-          db,
-          user,
-          sessionId,
-          threadId: thread._id,
-          agentId,
-          routes,
-          dispatchToApp: deps.dispatchToApp,
-        },
-        messages,
-        async (event) => {
-          await appendMessage(
-            db,
-            user.id,
-            thread._id,
-            "assistant",
-            event.responseMessage.parts.map((part) => redactAssistantValue(part) as Record<string, unknown>),
-            event.responseMessage.metadata as Record<string, unknown> | undefined,
-            event.responseMessage.id,
-          );
-          await releaseThread(db, user.id, thread._id);
-        },
-      );
-      return createUIMessageStreamResponse({ stream });
-    } catch (error) {
-      await releaseThread(db, user.id, thread._id);
-      throw error;
-    }
-  });
+    const title = body.question.length > TITLE_MAX ? `${body.question.slice(0, TITLE_MAX - 3).trimEnd()}...` : body.question;
+    const chat = known ?? (await startChat(db, user.id, title, now));
+    const question = await saveMessage(db, user.id, chat.id, { role: "user", text: body.question, quote: body.quote || null, blocks: [], checked: true, createdAt: now });
+    /* Counted before the work, so asking twice at once cannot slip past the limit. The real cost replaces it below. */
+    await addUsage(db, { userId: user.id, now, neurons: RESERVED_NEURONS, questions: 1 });
+    const path = body.page.path ?? "";
+    const inApp = !isConsoleRole(user.role) || /^\/m(\/|$)/.test(path);
+    const read = readerFor(c, deps);
 
-  app.get("/assistant/actions", async (c) => {
-    const user = c.get("user");
-    if (!user) throw new BadRequestError("assistant session is required");
-    const threadId = c.req.query("threadId");
-    return c.json({ actions: await listActions(await c.get("dbFactory")(), user.id, threadId) });
-  });
-
-  app.post("/assistant/actions/:id/confirm", async (c) => {
-    const user = c.get("user");
-    if (!user) throw new BadRequestError("assistant session is required");
-    const result = await confirmAction(await c.get("dbFactory")(), c, c.req.param("id"), deps.dispatchToApp);
-    const messages = resultSurface(
-      result.action.status === "succeeded" ? "Action completed" : "Action needs attention",
-      result.action.status === "succeeded" ? "success" : "error",
-      { action: result.action },
-    );
-    return c.json({ action: result.action, a2uiMessages: messages });
-  });
-
-  app.post("/assistant/actions/:id/cancel", async (c) => {
-    const user = c.get("user");
-    if (!user) throw new BadRequestError("assistant session is required");
-    const action = await cancelAction(await c.get("dbFactory")(), user.id, c.get("sessionId") ?? "", c.req.param("id"));
-    return c.json({ action, a2uiMessages: resultSurface("Action cancelled", "info", { summary: action.summary }) });
-  });
-
-  app.post("/assistant/a2ui/action", async (c) => {
-    const user = c.get("user");
-    const sessionId = c.get("sessionId");
-    if (!user || !sessionId) throw new BadRequestError("assistant session is required");
-    const db = await c.get("dbFactory")();
-    await limit(db, `assistant:action:${user.id}`, 60, 60_000);
-    if (Number(c.req.header("content-length") ?? "0") > 128_000) throw new BadRequestError("assistant action is too large");
-    const body = await readJson(c, a2uiActionSchema, 128_000);
-    if (JSON.stringify(body).length > 128_000) throw new BadRequestError("assistant action is too large");
-    const thread = await getThread(db, user.id, body.threadId);
-    const routes = buildRouteCatalog(deps.appRoutes(), user);
-    const action = (body.message as {
-      action: {
-        name: string;
-        surfaceId: string;
-        sourceComponentId: string;
-        timestamp: string;
-        context: Record<string, unknown>;
-      };
-    }).action;
-    let messages: Array<Record<string, unknown>>;
-    let text = "";
-
-    if (action.name === "confirm_assistant_action") {
-      const actionId = typeof action.context.actionId === "string" ? action.context.actionId : "";
-      const result = await confirmAction(db, c, actionId, deps.dispatchToApp);
-      messages = replaceSurface(
-        action.surfaceId,
-        resultSurface(
-          result.action.status === "succeeded" ? "Action completed" : "Action needs attention",
-          result.action.status === "succeeded" ? "success" : "error",
-          { action: result.action },
-        ),
-      );
-      text = result.action.status === "succeeded"
-        ? "The action completed successfully."
-        : result.action.outcomeUnknown
-          ? "The action outcome is unknown. Check the platform before retrying."
-          : "The action did not complete.";
-    } else if (action.name === "cancel_assistant_action") {
-      const actionId = typeof action.context.actionId === "string" ? action.context.actionId : "";
-      const cancelled = await cancelAction(db, user.id, sessionId, actionId);
-      messages = replaceSurface(action.surfaceId, resultSurface("Action cancelled", "info", { summary: cancelled.summary }));
-      text = "The action was cancelled.";
-    } else if (action.name === "submit_listing_draft") {
-      const surfaceId = typeof action.context.surfaceId === "string" ? action.context.surfaceId : action.surfaceId;
-      const result = await submitListingDraft(c, db, routes, deps.dispatchToApp, {
-        surfaceId,
-        dataModel: body.dataModel,
-        threadId: thread._id,
-        agentId: thread.agentId,
-      });
-      messages = replaceSurface(surfaceId, result.messages);
-      text = result.action
-        ? "Review the listing details and confirm when you are ready."
-        : "The listing changed while you were editing. Review the refreshed form before saving.";
-    } else {
-      throw new BadRequestError("unknown A2UI action");
-    }
-
-    const message = await appendMessage(db, user.id, thread._id, "assistant", [
-      { type: "text", text },
-      { type: "data-a2ui", data: { messages } },
-    ]);
-    return c.json({
-      message: { id: message._id, threadId: thread._id, role: message.role, parts: message.parts, createdAt: message.createdAt },
-      a2uiMessages: messages,
+    let send: (event: AssistantEvent) => void = () => {};
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const encoder = new TextEncoder();
+        send = (event) => {
+          try {
+            controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`));
+          } catch {
+            send = () => {};
+          }
+        };
+        const work = (async () => {
+          let neurons = 0;
+          send({ type: "start", chat, question });
+          send({ type: "status", text: "Thinking" });
+          let settled = false;
+          const settle = async () => {
+            if (settled) return;
+            settled = true;
+            await addUsage(db, { userId: user.id, now, neurons: neurons - RESERVED_NEURONS, questions: 0 });
+          };
+          try {
+            const found = await answer({
+              ai,
+              scope: { now, user, app: inApp, path, asked: askedPeriod(body.question, now), read },
+              page: body.page,
+              history,
+              question,
+              lessons: lessonsFor(question.text, await recentFeedback(db, user.id, isTeam(user.role))),
+              onStatus: (text) => send({ type: "status", text }),
+              onNeurons: (n) => void (neurons += n),
+            });
+            await settle();
+            const message = await saveMessage(db, user.id, chat.id, { role: "assistant", quote: null, createdAt: Date.now(), ...found });
+            send({ type: "answer", message, usage: await usageFor(c, now) });
+          } catch (cause) {
+            const said = cause instanceof Error ? cause.message : "";
+            console.error("[assistant] no answer", cause instanceof Error ? cause.name : "unknown", said.slice(0, 200));
+            await settle().catch(() => {});
+            const refused = /neuron|allocation|4006/i.test(said);
+            if (refused) await markRefused(db, user.id, now).catch(() => {});
+            send({
+              type: "error",
+              message: refused ? "Today's free AI allowance is used up. It starts again at 1 am." : "I could not finish that answer. Please try again.",
+              usage: await usageFor(c, now).catch(() => undefined),
+            });
+          }
+          try {
+            controller.close();
+          } catch {
+            /* the reader left first */
+          }
+        })();
+        /* Someone who leaves mid-answer still finds it under Recents. */
+        c.get("waitUntil")?.(work);
+      },
+      cancel() {
+        send = () => {};
+      },
     });
+    return c.body(stream, 200, { "content-type": "application/x-ndjson; charset=utf-8", "x-accel-buffering": "no" });
   });
 
   return app;

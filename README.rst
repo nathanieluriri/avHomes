@@ -320,7 +320,7 @@ The GitHub repository must define these Actions secrets:
 
 A successful ``Verify`` run on ``master`` deploys automatically. The workflow
 applies and verifies all Mongo migrations before the Vinext preflight and build,
-so assistant migrations ``0031`` and ``0032`` are present before its code goes
+so assistant migrations ``0031`` to ``0033`` are present before its code goes
 live. To deploy
 manually, run the ``Deploy Cloudflare`` workflow from the GitHub Actions tab on
 ``master`` only. Runtime secrets such as ``MONGODB_URI`` and ``SESSION_SECRET``

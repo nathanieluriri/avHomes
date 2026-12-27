@@ -26,6 +26,7 @@ import { migration0029 } from "./0029_accountant_and_messages";
 import { migration0030 } from "./0030_audit_knows_accounts";
 import { migration0031 } from "./0031_assistant";
 import { migration0032 } from "./0032_assistant_reliability";
+import { migration0033 } from "./0033_loopy";
 
 /**
  * The ordered list. Append only, and never renumber a tag that has shipped:
@@ -63,4 +64,5 @@ export const MIGRATIONS: readonly Migration[] = [
   migration0030,
   migration0031,
   migration0032,
+  migration0033,
 ];

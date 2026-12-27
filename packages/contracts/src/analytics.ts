@@ -53,7 +53,7 @@ export function isPeriodKey(value: string): value is PeriodKey {
  * screen captions its figures from what it got.
  */
 export interface Period {
-  key: PeriodKey;
+  key: PeriodKey | "custom";
   from: number;
   to: number;
   label: string;
@@ -104,6 +104,11 @@ export function resolvePeriod(key: PeriodKey, now: number = Date.now()): Period 
     case "all":
       return { ...base, from: 0, previousFrom: null };
   }
+}
+
+/** Exact dates, half open like every other window. */
+export function customPeriod(from: number, to: number): Period {
+  return { key: "custom", from, to, label: "Chosen dates", previousFrom: from - (to - from) };
 }
 
 /** A day on a chart. Zero filled by the server, so a gap is a zero. */

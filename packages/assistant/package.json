@@ -9,13 +9,10 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@a2ui/web_core": "^0.16.1",
     "@avhomes/contracts": "*",
     "@avhomes/core": "*",
     "@avhomes/db": "*",
     "@avhomes/identity": "*",
-    "@avhomes/listings": "*",
-    "ai": "^7.0.184",
     "zod": "^4.4.3"
   }
 }

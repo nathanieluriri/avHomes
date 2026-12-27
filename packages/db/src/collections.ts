@@ -67,6 +67,8 @@ export const COLLECTIONS = {
   assistantThreads: "assistant_threads",
   assistantMessages: "assistant_messages",
   assistantActions: "assistant_actions",
+  assistantUsage: "assistant_usage",
+  assistantFeedback: "assistant_feedback",
 } as const;
 
 export type CollectionName = (typeof COLLECTIONS)[keyof typeof COLLECTIONS];

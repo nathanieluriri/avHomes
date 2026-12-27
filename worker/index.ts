@@ -12,6 +12,6 @@ type HandlerContext = Parameters<typeof handler.fetch>[2];
 
 export default {
   async fetch(request: Request, env: HandlerEnv, ctx: HandlerContext): Promise<Response> {
-    return withWorkerBindings(env, () => handler.fetch(request, env, ctx));
+    return withWorkerBindings({ AI: env.AI, waitUntil: (work) => ctx.waitUntil(work) }, () => handler.fetch(request, env, ctx));
   },
 };
