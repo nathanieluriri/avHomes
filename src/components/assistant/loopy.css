@@ -123,9 +123,16 @@
 @media (max-width: 48rem) {
   .lp-scrim { display: block; }
   .lp-grab { display: block; }
-  .lp-panel, .lp-panel.is-wide { position: fixed; z-index: 47; inset: calc(env(safe-area-inset-top, 0px) + 2.5rem) 0 var(--c-kb, 0px); width: auto; margin: 0; border-radius: 1.5rem 1.5rem 0 0; box-shadow: none; }
+  .lp-panel, .lp-panel.is-wide { position: fixed; z-index: 47; inset: calc(env(safe-area-inset-top, 0px) + 0.75rem) 0 var(--c-kb, 0px); width: auto; margin: 0; border-radius: 1.5rem 1.5rem 0 0; box-shadow: none; }
   .lp-log, .lp-view.is-recents { overscroll-behavior: contain; }
   .lp-wide { display: none; }
+}
+/* The keyboard leaves about half a screen, so only what helps you type stays. */
+@media (max-width: 48rem) and (max-height: 32rem) {
+  .lp-panel, .lp-panel.is-wide { top: 0; border-radius: 0; }
+  .lp-grab, .lp-foot, .lp-hello > .loopy { display: none; }
+  .lp-composer { margin-bottom: 0.75rem; }
+  .lp-hello h2 { font-size: 1.125rem; }
 }
 @media (pointer: coarse) { .lp-root textarea { font-size: 1rem; } }
 

@@ -35,7 +35,11 @@ export function Loopy() {
   const [wide, setWide] = useState(false);
   const [draft, setDraft] = useState<Draft>(NONE);
   const input = useRef<HTMLTextAreaElement>(null);
-  const focus = () => input.current?.focus({ preventScroll: true });
+  const onTouch = () => window.matchMedia("(pointer: coarse)").matches;
+  /* On a phone, typing starts with a tap, so the keyboard never opens by itself over the chat. */
+  const focus = () => {
+    if (!onTouch()) input.current?.focus({ preventScroll: true });
+  };
 
   /* A link inside an answer leads to a page the panel may be covering. */
   const [seen, setSeen] = useState(pathname);
@@ -84,6 +88,8 @@ export function Loopy() {
     if (blocked) setDraft({ text, quote });
     else {
       setDraft(NONE);
+      /* Puts the keyboard away, so the answer gets the whole screen. */
+      if (onTouch()) input.current?.blur();
       void assistant.ask(text, quote);
     }
     show();
