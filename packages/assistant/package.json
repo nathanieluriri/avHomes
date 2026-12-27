@@ -13,6 +13,7 @@
     "@avhomes/core": "*",
     "@avhomes/db": "*",
     "@avhomes/identity": "*",
+    "@avhomes/marketing": "*",
     "zod": "^4.4.3"
   }
 }

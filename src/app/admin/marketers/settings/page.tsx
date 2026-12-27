@@ -95,6 +95,7 @@ interface Draft {
   joinOpen: boolean;
   blockSelfDeals: boolean;
   selfPurchaseCommission: boolean;
+  loopyForMarketers: boolean;
   exportableFields: MarketerExportField[];
   /** Major units, because that is what the field asks for. */
   minPayout: string;
@@ -162,6 +163,7 @@ function toDraft(settings: MarketingSettings): Draft {
     joinOpen: settings.joinOpen,
     blockSelfDeals: settings.blockSelfDeals,
     selfPurchaseCommission: settings.selfPurchaseCommission,
+    loopyForMarketers: settings.loopyForMarketers,
     exportableFields: settings.exportableFields,
     minPayout: plainMajor(settings.minPayoutMinor, settings.currency),
     supportPhone: settings.supportPhone,
@@ -333,6 +335,7 @@ function CommissionEditor({
           joinOpen: draft.joinOpen,
           blockSelfDeals: draft.blockSelfDeals,
           selfPurchaseCommission: draft.selfPurchaseCommission,
+          loopyForMarketers: draft.loopyForMarketers,
           exportableFields: draft.exportableFields,
           minPayoutMinor: payout.minor,
           supportPhone: draft.supportPhone,
@@ -561,6 +564,16 @@ function CommissionEditor({
               onChange={(next) => set("selfPurchaseCommission", next)}
               label="Pay commission when a partner buys for themselves"
               description="Off, a partner's own purchase earns no commission."
+            />
+          </Card>
+
+          <Card className="space-y-4">
+            <CardHead title="Loopy" />
+            <Switch
+              checked={draft.loopyForMarketers}
+              onChange={(next) => set("loopyForMarketers", next)}
+              label="Let marketers ask Loopy in their app"
+              description="Off, only your team sees Loopy. On, marketers' questions count towards the same daily limit."
             />
           </Card>
 

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { FEEDBACK_MAX, QUESTIONS_PER_CHAT, QUESTION_MAX, QUOTE_MAX, isConsoleRole, isScopedRole, type AssistantEvent, type Role } from "@avhomes/contracts";
 import { NotFoundError, currentDb, currentUser, pathParam, readJson, requestOrigin, str, type AppEnv } from "@avhomes/core";
 import { limit, requireAuth, sessionCookieName } from "@avhomes/identity";
+import { readMarketingSettings } from "@avhomes/marketing";
 import { answer } from "./answer";
 import { lessonsFor } from "./lessons";
 import { askedPeriod } from "./period";
@@ -28,9 +29,13 @@ export interface AssistantRouteDeps {
   dispatchToApp: (request: Request) => Promise<Response>;
 }
 
+/** Marketers get him only once the owner turns him on for them. */
+const isOn = async (c: Context<AppEnv>) =>
+  Boolean(c.get("ai")) && (isConsoleRole(currentUser(c).role) || (await readMarketingSettings(await currentDb(c))).loopyForMarketers);
+
 const usageFor = async (c: Context<AppEnv>, now: number) => {
   const { id: userId, role } = currentUser(c);
-  return readUsage(await currentDb(c), { userId, role, now, enabled: Boolean(c.get("ai")) });
+  return readUsage(await currentDb(c), { userId, role, now, enabled: await isOn(c) });
 };
 
 const isTeam = (role: Role) => isConsoleRole(role) && !isScopedRole(role);
@@ -92,7 +97,7 @@ export function assistantRoutes(deps: AssistantRouteDeps): Hono<AppEnv> {
     const user = currentUser(c);
     const now = Date.now();
     const ai = c.get("ai");
-    if (!ai) return c.json({ error: "assistant_off" }, 503);
+    if (!ai || !(await isOn(c))) return c.json({ error: "assistant_off" }, 503);
     await limit(db, `assistant:${user.id}`, 10, 60_000);
 
     const before = await usageFor(c, now);
