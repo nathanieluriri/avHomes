@@ -20,10 +20,6 @@
     "deploy:vinext": "vinext-cloudflare deploy"
   },
   "dependencies": {
-    "@a2ui/markdown-it": "^0.2.4",
-    "@a2ui/react": "^0.16.1",
-    "@a2ui/web_core": "^0.16.1",
-    "@ai-sdk/react": "^4.0.189",
     "@clerk/backend": "^3.16.13",
     "@tiptap/extension-code-block-lowlight": "^3.31.0",
     "@tiptap/extension-drag-handle-react": "^3.31.0",
@@ -38,8 +34,6 @@
     "@tiptap/react": "^3.31.0",
     "@tiptap/starter-kit": "^3.31.0",
     "@vercel/blob": "^2.0.0",
-    "agents": "^0.34.1",
-    "ai": "^7.0.184",
     "class-variance-authority": "^0.7.1",
     "cloudinary": "^2.11.0",
     "clsx": "^2.1.1",

@@ -4,6 +4,7 @@ import type { AiBinding } from "@avhomes/core";
 /** Bindings published by the Cloudflare Worker entry for the current request. */
 export interface WorkerBindings {
   AI?: AiBinding;
+  waitUntil?: (work: Promise<unknown>) => void;
 }
 
 const STORAGE_KEY = Symbol.for("avhomes.api.worker-bindings");

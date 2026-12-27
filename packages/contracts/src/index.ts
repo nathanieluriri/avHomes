@@ -30,4 +30,4 @@ export * from "./signature";
 export * from "./push";
 export * from "./tools";
 export * from "./assistant";
-export * from "./assistant-a2ui";
+export * from "./guides";

@@ -46,6 +46,8 @@ export interface AppVariables {
   dbFactory: () => Promise<Db>;
   /** Available only in the Cloudflare Worker or when injected in tests. */
   ai?: AiBinding;
+  /** Keeps the worker alive for work that outlives the response. Absent outside Cloudflare. */
+  waitUntil?: (work: Promise<unknown>) => void;
   /** Resolved by sessionMiddleware. `undefined` above it, `null` when anonymous. */
   user: AuthUser | null;
   /** The session id, so a caller can see which of its own sessions is current. */

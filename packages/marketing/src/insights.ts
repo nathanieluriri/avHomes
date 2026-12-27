@@ -184,9 +184,9 @@ export function monthsBack(count: number, now = Date.now()): { month: string; fr
   return out;
 }
 
-export async function insightsFor(db: Db, me: Marketer, raw: string | undefined, now = Date.now()): Promise<PartnerInsights> {
+export async function insightsFor(db: Db, me: Marketer, raw: string | undefined, now = Date.now(), dates?: { from: number; to: number }): Promise<PartnerInsights> {
   const key: InsightPeriod = INSIGHT_PERIODS.includes(raw as InsightPeriod) ? (raw as InsightPeriod) : "month";
-  const period = resolveBoardPeriod(key, now);
+  const period = { ...resolveBoardPeriod(key, now), ...(dates ? { label: "Chosen dates", ...dates } : {}) };
   const inWindow = (at: number) => at >= period.from && at < period.to;
   const settings = await readMarketingSettings(db);
   const team = (await teamFor(db, me.id)).members;

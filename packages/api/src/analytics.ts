@@ -26,6 +26,7 @@ import {
   quarterOf,
   quarterRange,
   ratePerson,
+  customPeriod,
   resolvePeriod,
   type AnalyticsOverview,
   type CloserKind,
@@ -125,11 +126,21 @@ function listingFilter(scope: Scope, field: string): Record<string, unknown> {
 
 /* ══════════════════════════════════════════════════════════════════ PERIOD ══ */
 
-const PeriodQuery = z
-  .object({ period: z.enum(PERIOD_KEYS).optional() })
-  .strict();
+const PeriodShape = {
+  period: z.enum(PERIOD_KEYS).optional(),
+  /** Exact dates in epoch ms, `to` exclusive. Both or neither, and they win over `period`. */
+  from: z.coerce.number().int().min(0).optional(),
+  to: z.coerce.number().int().min(0).optional(),
+};
+const PeriodQuery = z.object(PeriodShape).strict();
 
-function periodFrom(raw: string | undefined): Period {
+function periodFrom({ period: raw, from, to }: { period?: string; from?: number; to?: number }): Period {
+  if (from !== undefined || to !== undefined) {
+    if (from === undefined || to === undefined || from >= to) {
+      throw new BadRequestError("from", [{ path: "from", message: "Give a start and an end, in that order." }]);
+    }
+    return customPeriod(from, to);
+  }
   return resolvePeriod(raw && isPeriodKey(raw) ? raw : DEFAULT_PERIOD_KEY);
 }
 
@@ -388,7 +399,7 @@ export function analyticsConsoleRoutes(): Hono<AppEnv> {
   routes.get("/admin/analytics/overview", requireAuth(), async (c) => {
     const db = await currentDb(c);
     const scope = await scopeFor(db, currentUser(c));
-    const period = periodFrom(readQuery(c, PeriodQuery).period);
+    const period = periodFrom(readQuery(c, PeriodQuery));
     const settings = await readMarketingSettings(db);
 
     /*
@@ -454,7 +465,7 @@ export function analyticsConsoleRoutes(): Hono<AppEnv> {
       c,
       z
         .object({
-          period: z.enum(PERIOD_KEYS).optional(),
+          ...PeriodShape,
           ownership: z.enum(OWNERSHIPS).optional(),
           kind: z.enum(DEAL_KINDS).optional(),
           closer: z.enum(CLOSER_KINDS).optional(),
@@ -463,7 +474,7 @@ export function analyticsConsoleRoutes(): Hono<AppEnv> {
         })
         .strict(),
     );
-    const period = periodFrom(query.period);
+    const period = periodFrom(query);
     const limit = clampLimit(query.limit);
 
     const filter: Record<string, unknown> = dealMatch(period, scope);
@@ -521,13 +532,13 @@ export function analyticsConsoleRoutes(): Hono<AppEnv> {
       c,
       z
         .object({
-          period: z.enum(PERIOD_KEYS).optional(),
+          ...PeriodShape,
           sort: z.enum(FUNNEL_SORTS).optional(),
           limit: str().max(8).optional(),
         })
         .strict(),
     );
-    const period = periodFrom(query.period);
+    const period = periodFrom(query);
     const sort: FunnelSort = query.sort ?? "views";
     const limit = clampLimit(query.limit);
 
@@ -632,7 +643,7 @@ export function analyticsConsoleRoutes(): Hono<AppEnv> {
       ]);
     }
 
-    const period = periodFrom(readQuery(c, PeriodQuery).period);
+    const period = periodFrom(readQuery(c, PeriodQuery));
     const settings = await readMarketingSettings(db);
     const standings = await standingsFor(db, { from: period.from, to: period.to }, scope);
     const leads = await leadOutcomes(db, period);
@@ -696,7 +707,7 @@ export function analyticsConsoleRoutes(): Hono<AppEnv> {
   routes.get("/admin/analytics/traffic", requireAuth(), async (c) => {
     const db = await currentDb(c);
     const scope = await scopeFor(db, currentUser(c));
-    const period = periodFrom(readQuery(c, PeriodQuery).period);
+    const period = periodFrom(readQuery(c, PeriodQuery));
 
     /* A partner's listings are ranked AMONG THEMSELVES, filtered before the limit.
        Filtering the whole site's top ten afterwards showed most partners an empty
@@ -746,7 +757,7 @@ export function analyticsConsoleRoutes(): Hono<AppEnv> {
     if (!scope.partner) {
       throw new ForbiddenError("this is a partner's own view; AV Homes' sales are under Transactions");
     }
-    const period = periodFrom(readQuery(c, PeriodQuery).period);
+    const period = periodFrom(readQuery(c, PeriodQuery));
     const settings = await readMarketingSettings(db);
 
     const { rows } = await partnerMoneyFor(db, period, scope, settings.currency);

@@ -739,6 +739,8 @@ export interface MarketingSettings {
    * and nobody is paid for their own purchase.
    */
   selfPurchaseCommission: boolean;
+  /** Marketers may ask Loopy in their app. Staff always can. */
+  loopyForMarketers: boolean;
   /** A pay run skips anyone under this. 0 pays every balance. */
   minPayoutMinor: number;
   currency: string;
@@ -773,6 +775,7 @@ export const DEFAULT_MARKETING_SETTINGS: MarketingSettings = {
   joinOpen: true,
   blockSelfDeals: true,
   selfPurchaseCommission: false,
+  loopyForMarketers: false,
   minPayoutMinor: 0,
   currency: DEFAULT_CURRENCY,
   supportPhone: "+2348143345307",

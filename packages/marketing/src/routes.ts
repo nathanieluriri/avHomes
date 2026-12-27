@@ -795,6 +795,7 @@ const SettingsBody = z
     joinOpen: z.boolean().optional(),
     blockSelfDeals: z.boolean().optional(),
     selfPurchaseCommission: z.boolean().optional(),
+    loopyForMarketers: z.boolean().optional(),
     minPayoutMinor: z.number().int().min(0).optional(),
     supportPhone: str().max(40).optional(),
     accountProvider: z.enum(ACCOUNT_PROVIDERS).optional(),
@@ -1335,7 +1336,11 @@ export function marketingAppRoutes(deps: MarketingDeps = {}): Hono<AppEnv> {
   routes.get("/marketing/insights", requireAuth(), async (c) => {
     const db = await currentDb(c);
     const marketer = await currentMarketer(db, c);
-    return c.json(await insightsFor(db, marketer, c.req.query("period")));
+    const { period, from, to } = readQuery(
+      c,
+      z.object({ period: str().max(20).optional(), from: z.coerce.number().int().min(0).optional(), to: z.coerce.number().int().min(0).optional() }),
+    );
+    return c.json(await insightsFor(db, marketer, period, undefined, from !== undefined && to !== undefined && from < to ? { from, to } : undefined));
   });
 
   routes.get("/marketing/deals", requireAuth(), async (c) => {

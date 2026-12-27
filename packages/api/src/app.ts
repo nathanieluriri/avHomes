@@ -380,6 +380,7 @@ export function createApp(deps: AppDeps = {}): Hono<AppEnv> {
     const id = randomUUID();
     c.set("requestId", id);
     c.set("ai", resolveAi());
+    c.set("waitUntil", getWorkerBindings()?.waitUntil);
     await next();
     c.res.headers.set("x-request-id", id);
   });
@@ -557,7 +558,6 @@ export function createApp(deps: AppDeps = {}): Hono<AppEnv> {
     API_PREFIX,
     assistantRoutes({
       dispatchToApp: async (request) => app.fetch(request),
-      appRoutes: () => app.routes,
     }),
   );
 
