@@ -77,6 +77,7 @@ import {
   mailboxRoutes,
   mailStateRoutes,
   readPublicSettings,
+  readTemplate,
   settingsPublicRoutes,
   settingsRoutes,
   type MailFailureHook,
@@ -88,6 +89,7 @@ import {
   audienceAdminRoutes,
   audiencePublicRoutes,
   newsletterArticle,
+  missedNewsletters,
   newsletterSource,
   recentNewsFor,
   subscribeAddress,
@@ -104,6 +106,7 @@ import {
   planAppRoutes,
   planCronRoutes,
   marketingPublicRoutes,
+  resendInvites,
   toolsAdminRoutes,
   toolsAppRoutes,
   whatsappRedirectRoutes,
@@ -650,7 +653,21 @@ export function createApp(deps: AppDeps = {}): Hono<AppEnv> {
   app.route(API_PREFIX, mailboxRoutes());
   app.route(API_PREFIX, mailStateRoutes());
   app.route(API_PREFIX, mailWatchRoutes());
-  app.route(API_PREFIX, mailFailureRoutes());
+  app.route(
+    API_PREFIX,
+    mailFailureRoutes({
+      mailer,
+      senders: [
+        missedNewsletters,
+        {
+          find: async (db, subject) =>
+            (await readTemplate(db, "property-partner-whatsapp")).subject === subject ? "whatsapp" : null,
+          send: (db, _id, emails, ctx) =>
+            resendInvites({ mail: (at, to, key, text, c) => sendTemplate(templateMail, at, to, key, text, c) }, db, emails, ctx),
+        },
+      ],
+    }),
+  );
   app.route(API_PREFIX, mailQueueRoutes());
   app.route(API_PREFIX, signatureRoutes({ senderChosen }));
   app.route(API_PREFIX, emailTemplateRoutes({ mailer, origin: requestOrigin, notify }));

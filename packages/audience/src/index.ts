@@ -19,6 +19,7 @@ import { welcomeEmail } from "./admin";
 export {
   audienceAdminRoutes,
   ensureOnList,
+  missedNewsletters,
   newsletterArticle,
   newsletterSource,
   recentNewsFor,

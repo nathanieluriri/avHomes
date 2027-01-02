@@ -62,6 +62,25 @@ describe("mail queue", { skip: uri ? false : "set MONGODB_URI to run" }, () => {
     await db.dropDatabase();
   });
 
+  test("a burst stops asking after the first refusal, and waits minutes rather than an hour", async () => {
+    let asked = 0;
+    const inner: Mailer = {
+      assertConfigured: () => {},
+      send: async () => {
+        asked += 1;
+        if (asked > 10) throw limited();
+      },
+    };
+    const app = queueingMailer(inner, async () => db);
+    const at = Date.now();
+    for (const { email } of people(90)) await app.send(mail({ to: email }));
+
+    assert.equal(asked, 11);
+    assert.equal(await queue().countDocuments({ state: "waiting" }), 80);
+    const { pausedUntil } = await readMailQueue(db);
+    assert.ok(pausedUntil > at && pausedUntil <= Date.now() + 5 * 60_000);
+  });
+
   test("a rate limited email waits for Retry-After, then goes out once, and is never stored in the clear", async () => {
     const p = provider();
     const app = queueingMailer(p.mailer, async () => db);

@@ -30,6 +30,29 @@ export function setDone(card: string, is: boolean): void {
   listeners.forEach((tell) => tell());
 }
 
+const EDITS = "avh:loopy-edits";
+const EDITS_KEPT = 20;
+
+function readEdits(): [string, unknown][] {
+  try {
+    const kept: unknown = JSON.parse(localStorage.getItem(EDITS) ?? "[]");
+    return Array.isArray(kept) ? kept.filter((row): row is [string, unknown] => Array.isArray(row) && typeof row[0] === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+/** What the person changed on a card, so it still shows what they saved after a reload. */
+export const editOf = <T,>(card: string): T | null => (readEdits().find(([id]) => id === card)?.[1] as T | undefined) ?? null;
+
+export function keepEdit(card: string, edit: unknown): void {
+  try {
+    localStorage.setItem(EDITS, JSON.stringify([...readEdits().filter(([id]) => id !== card), [card, edit]].slice(-EDITS_KEPT)));
+  } catch {
+    /* Private mode: the card goes back to what Loopy drew after a reload. */
+  }
+}
+
 /** The card a walkthrough was started from says Done once that walkthrough is finished. */
 export function followTour(card: string, tour: SpotlightGuideId): void {
   started = { card, tour };

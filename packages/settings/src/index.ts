@@ -21,6 +21,7 @@ export { mailboxRoutes } from "./mailbox";
 export {
   bulkCounts,
   drainMailQueue,
+  dropFailedBulk,
   dropWaitingBulk,
   enqueueBulk,
   mailQueueCronRoutes,
@@ -29,7 +30,7 @@ export {
   readMailQueue,
   type BulkSource,
 } from "./mail-queue";
-export { mailFailureRoutes, openMailFailures, recordingMailer, type MailFailureHook } from "./mail-failures";
+export { mailFailureRoutes, openMailFailures, recordingMailer, type MailFailureHook, type MissedMailSender } from "./mail-failures";
 export {
   ensureMailWatch,
   mailHookRoutes,

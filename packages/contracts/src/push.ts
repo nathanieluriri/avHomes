@@ -182,10 +182,23 @@ export interface MailFailure {
   /** The provider's reason, as it gave it, cut to one line. */
   reason: string;
   at: number;
+  /** When somebody sent it again, or null. */
+  resentAt: number | null;
+}
+
+/** One email several people missed, which the site can send them again. */
+export interface MissedMail {
+  subject: string;
+  /** How many addresses are on the list for it. */
+  people: number;
+  /** How many of those the provider did take. An older send did not record which. */
+  reached: number;
+  lastAt: number;
 }
 
 export interface MailFailuresResponse {
   items: MailFailure[];
+  missed: MissedMail[];
   /** Failures since the list was last cleared. The alert and the rail read this. */
   open: number;
   clearedAt: number;

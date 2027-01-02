@@ -54,6 +54,39 @@ export const useIsNarrow = () => !useMediaQuery("(min-width: 64rem)");
 export const useIsTouch = () => useMediaQuery("(hover: none) and (pointer: coarse)");
 
 /**
+ * Lands on the section the address names, for a screen that loads its data
+ * first: when the browser looked for it, it was not drawn yet. Keeps to it
+ * while the cards above finish loading, until the reader does anything.
+ */
+export function useHashTarget(): void {
+  useEffect(() => {
+    const input = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    let timer: ReturnType<typeof setInterval> | undefined;
+    function stop() {
+      clearInterval(timer);
+      for (const name of input) window.removeEventListener(name, stop);
+    }
+    function start() {
+      stop();
+      const id = decodeURIComponent(window.location.hash.slice(1));
+      if (id === "") return;
+      const until = Date.now() + 8_000;
+      timer = setInterval(() => {
+        document.getElementById(id)?.scrollIntoView({ block: "start" });
+        if (Date.now() > until) stop();
+      }, 100);
+      for (const name of input) window.addEventListener(name, stop, { passive: true });
+    }
+    start();
+    window.addEventListener("hashchange", start);
+    return () => {
+      stop();
+      window.removeEventListener("hashchange", start);
+    };
+  }, []);
+}
+
+/**
  * Publishes the on-screen keyboard's height as `--c-kb` on the document root.
  *
  * Called ONCE, by the console shell. Every bottom-pinned surface then reads the

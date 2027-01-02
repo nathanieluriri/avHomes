@@ -20,7 +20,7 @@ import {
   renderSignature,
 } from "@avhomes/contracts";
 import { ApiError, api } from "@/lib/admin/client";
-import { useAsync, useSession } from "@/lib/admin/hooks";
+import { useAsync, useHashTarget, useSession } from "@/lib/admin/hooks";
 import ImagePicker from "@/components/admin/ImagePicker";
 import { MailDeliveryCard } from "@/components/admin/MailDeliveryCard";
 import { PushSettingsCard, UnsentMailCard } from "@/components/admin/PushSettingsCard";
@@ -155,6 +155,8 @@ function SettingsEditor({ initial }: { initial: SiteSettings }) {
   const me = session.status === "signed-in" ? session.user : null;
 
   const dirty = JSON.stringify(draft) !== JSON.stringify(toDraft(saved));
+
+  useHashTarget();
 
   useSignatureSaved((next) => {
     if (next.whose !== "team") return;

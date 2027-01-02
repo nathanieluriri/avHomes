@@ -7,7 +7,7 @@ import { MongoClient, type Db } from "mongodb";
 import { emptyDoc } from "@avhomes/contracts";
 import type { MailMessage } from "@avhomes/core";
 import { drainMailQueue, enqueueBulk } from "@avhomes/settings";
-import { newsletterSource } from "./admin";
+import { missedNewsletters, newsletterSource } from "./admin";
 
 const uri = process.env.MONGODB_URI;
 process.env.SESSION_SECRET ??= "test-only-secret-that-is-long-enough-123";
@@ -50,4 +50,31 @@ test("each reader gets their own unsubscribe link, a late leaver gets nothing, a
   const letter = await db.collection<{ _id: string; status?: string; sentCount?: number }>("newsletters").findOne({ _id: "nwsl_1" });
   assert.equal(letter?.status, "sent");
   assert.equal(letter?.sentCount, 1);
+});
+
+test("sending a newsletter again reaches only the people it missed, and keeps the earlier count", { skip: !uri }, async () => {
+  await db.collection<{ _id: string }>("subscribers").insertMany(
+    ["sub_c", "sub_d", "sub_e"].map(
+      (_id) => ({ _id, email: `${_id}@example.com`, unsubscribedAt: _id === "sub_e" ? Date.now() : null }) as { _id: string },
+    ),
+  );
+  await db.collection<{ _id: string }>("newsletters").insertOne({
+    _id: "nwsl_2", subject: "Happy New Year!", preheader: "", content: emptyDoc(), status: "sent",
+    sentAt: Date.now(), sentCount: 100, failedCount: 3, revision: 1,
+  } as { _id: string });
+
+  const id = await missedNewsletters.find(db, "Happy New Year!");
+  assert.equal(id, "nwsl_2");
+  assert.equal(await missedNewsletters.find(db, "[Test] Happy New Year!"), null);
+  const ctx = { origin: "https://avhomesltd.com", requestId: "r", route: "test" };
+  assert.equal(await missedNewsletters.send(db, id!, ["sub_c", "sub_d", "sub_e"].map((x) => `${x}@example.com`), ctx), 2);
+
+  const sent: string[] = [];
+  const transport = { assertConfigured: () => {}, send: async (m: MailMessage) => void sent.push(m.to) };
+  await drainMailQueue(db, { transport, bulk: newsletterSource, spacingMs: 0 });
+  assert.deepEqual(sent.sort(), ["sub_c@example.com", "sub_d@example.com"]);
+  const letter = await db
+    .collection<{ _id: string; status?: string; sentCount?: number; failedCount?: number }>("newsletters")
+    .findOne({ _id: "nwsl_2" });
+  assert.deepEqual([letter?.status, letter?.sentCount, letter?.failedCount], ["sent", 102, 0]);
 });

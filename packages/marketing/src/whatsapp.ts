@@ -349,6 +349,34 @@ export async function remindPartners(
   return { partners: pending.length, emailed };
 }
 
+/** The invite again, for the named partners who have not opened the group. No push: theirs arrived. */
+export async function resendInvites(
+  deps: InviteDeps,
+  db: Db,
+  emails: string[],
+  ctx: { origin: string; requestId: string; route: string },
+): Promise<number> {
+  const settings = await readMarketingSettings(db);
+  if (!isWhatsappGroupUrl(settings.whatsappGroupUrl)) return 0;
+  const wanted = new Set(emails.map((email) => email.toLowerCase()));
+  const joined = new Set(await clicks(db).distinct("ownerId", { kind: "self" }));
+  const pending = (await activePartners(db)).filter((m) => wanted.has(m.email.toLowerCase()) && !joined.has(m._id));
+  let emailed = 0;
+  for (const m of pending) {
+    const sent = await deps.mail?.(
+      db,
+      m.email,
+      "property-partner-whatsapp",
+      { name: firstNameOf(m.displayName), whatsappLink: whatsappLink(ctx.origin, m.code) },
+      ctx,
+    );
+    if (!sent) continue;
+    emailed += 1;
+    await invites(db).updateOne({ _id: m._id }, { $set: { emailedAt: Date.now(), claimAt: null } });
+  }
+  return emailed;
+}
+
 interface PartnerRow {
   _id: string;
   userId: string;

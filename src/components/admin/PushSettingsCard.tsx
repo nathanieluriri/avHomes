@@ -5,6 +5,7 @@ import { BellRing, Check, Copy, MailWarning } from "lucide-react";
 import type {
   MailFailuresResponse,
   MailWatchView,
+  MissedMail,
   PushSettingsResponse,
 } from "@avhomes/contracts";
 import { ApiError, api } from "@/lib/admin/client";
@@ -313,12 +314,16 @@ export function UnsentMailCard() {
       )}
       {data && data.items.length > 0 && (
         <>
+          {data.missed.map((missed) => (
+            <SendAgain key={missed.subject} missed={missed} onSent={reload} />
+          ))}
           <ul className="divide-y divide-mist-100">
             {data.items.map((item) => (
               <li key={item.id} className="py-2.5">
                 <div className="flex items-baseline gap-2">
                   <p className="min-w-0 flex-1 truncate text-[13px] font-medium text-plum-950">{item.subject || "(no subject)"}</p>
-                  {item.at > data.clearedAt && <span className="h-2 w-2 shrink-0 rounded-full bg-red-500" aria-label="New" />}
+                  {item.resentAt !== null && <Badge tone="green">Sent again</Badge>}
+                  {item.resentAt === null && item.at > data.clearedAt && <span className="h-2 w-2 shrink-0 rounded-full bg-red-500" aria-label="New" />}
                   <span className="shrink-0 text-[12px] text-slate-600">{relative(item.at)}</span>
                 </div>
                 <p className="text-[12px] text-slate-600 [overflow-wrap:anywhere]">To {item.to}</p>
@@ -336,5 +341,48 @@ export function UnsentMailCard() {
         </>
       )}
     </Card>
+  );
+}
+
+function SendAgain({ missed, onSent }: { missed: MissedMail; onSent: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+
+  async function send() {
+    setBusy(true);
+    setError(null);
+    try {
+      const { people } = await api.post<{ people: number }>("/admin/mail/failures/resend", { subject: missed.subject });
+      setDone(
+        people === 0
+          ? "Nobody is left to send it to. They have unsubscribed, joined or left since."
+          : `On its way to ${people} ${people === 1 ? "person" : "people"}, a few each minute.`,
+      );
+      setTimeout(onSent, 4_000);
+    } catch (err) {
+      setError(err instanceof ApiError ? err : new ApiError(0, { error: "upstream_failed", detail: String(err) }));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3">
+      <p className="text-[13px] font-semibold text-plum-950 [overflow-wrap:anywhere]">{missed.subject}</p>
+      <p className="text-[12.5px] leading-relaxed text-amber-950">
+        {missed.reached > 0
+          ? `${missed.people - missed.reached} of ${missed.people} people did not get this. The ${missed.reached} who did were not recorded, so sending it again gives them a second copy.`
+          : `${missed.people} ${missed.people === 1 ? "person" : "people"} did not get this.`}
+      </p>
+      {done ? (
+        <p role="status" className="text-[12.5px] font-semibold text-emerald-800">{done}</p>
+      ) : (
+        <ConfirmButton size="sm" confirmLabel={`Yes, send to ${missed.people}`} disabled={busy} onConfirm={() => void send()}>
+          {busy ? "Sending" : "Send again"}
+        </ConfirmButton>
+      )}
+      {error && <ErrorNote error={error} />}
+    </div>
   );
 }
