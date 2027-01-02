@@ -326,6 +326,16 @@ manually, run the ``Deploy Cloudflare`` workflow from the GitHub Actions tab on
 ``master`` only. Runtime secrets such as ``MONGODB_URI`` and ``SESSION_SECRET``
 also stay in Cloudflare and are never committed.
 
+The mail queue
+~~~~~~~~~~~~~~
+
+Email is sent at once when the provider will take it. When the provider is rate
+limiting or the daily limit set under Settings, Email delivery is used up, it
+waits in ``mail_queue``. Newsletters always go through the queue, and stop at 80%
+of the daily limit so replies and invites still have room. The Worker's cron in
+``wrangler.jsonc`` drains it every minute through ``GET /api/cron/mail-queue``.
+Anywhere else, call that route yourself with ``Authorization: Bearer $CRON_SECRET``.
+
 MongoDB Atlas network access must allow ``0.0.0.0/0``, because serverless
 functions have no stable egress IP. Security rests on SCRAM credentials and TLS.
 

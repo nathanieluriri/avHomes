@@ -24,6 +24,9 @@
     "AVHOMES_DIRECT_PUBLIC_API": "1",
     "AVHOMES_SITE_ORIGIN": "https://avhomesltd.com"
   },
+  "triggers": {
+    "crons": ["* * * * *"]
+  },
   "assets": {
     "directory": "dist/client",
     "html_handling": "none",

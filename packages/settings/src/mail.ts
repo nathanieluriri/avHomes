@@ -22,9 +22,10 @@ import {
   type HostingerSender,
   type Mailer,
 } from "@avhomes/core";
-import type { MailProvider, MailSettingsView } from "@avhomes/contracts";
+import { DEFAULT_DAILY_MAIL_LIMIT, type MailProvider, type MailSettingsView } from "@avhomes/contracts";
 import { requireAdmin } from "@avhomes/identity";
 import { recordingMailer, type MailFailureHook } from "./mail-failures";
+import { queueingMailer } from "./mail-queue";
 import { signingMailer } from "./signature";
 
 /**
@@ -46,6 +47,7 @@ interface MailDoc {
   senderMailboxId?: string;
   senderAddress?: string;
   displayName?: string;
+  dailyLimit?: number;
   updatedAt: number;
 }
 
@@ -117,14 +119,24 @@ export function cachedMailSender(resolveDb: () => Promise<Db>): Promise<Hostinge
 /**
  * The one transport the whole app sends through: the Hostinger mailbox when a
  * key is set, the Resend environment otherwise. Every message is signed on the
- * way through, and every refused one is written down in `mail_failures`.
+ * way through, one the provider cannot take yet waits in the queue, and every
+ * refused one is written down in `mail_failures`.
  */
 export function appMailer(resolveDb: () => Promise<Db>, options: { onFailure?: MailFailureHook } = {}): Mailer {
   return recordingMailer(
-    signingMailer(mailerWithFallback(hostingerMailer(() => cachedMailSender(resolveDb)), resendMailer()), resolveDb),
+    signingMailer(queueingMailer(providerMailer(resolveDb), resolveDb), resolveDb),
     resolveDb,
     options.onFailure,
   );
+}
+
+function providerMailer(resolveDb: () => Promise<Db>): Mailer {
+  return mailerWithFallback(hostingerMailer(() => cachedMailSender(resolveDb)), resendMailer());
+}
+
+/** What the queue itself sends through: signed, and never queued again. */
+export function queueTransport(resolveDb: () => Promise<Db>): Mailer {
+  return signingMailer(providerMailer(resolveDb), resolveDb);
 }
 
 /** False while the site sends as whichever mailbox the key lists first. */
@@ -157,6 +169,7 @@ export async function readMailSettings(db: Db): Promise<MailSettingsView> {
     senderAddress: doc?.senderAddress ?? "",
     displayName: doc?.displayName ?? "",
     resendConfigured: resendConfigured(),
+    dailyLimit: doc?.dailyLimit ?? DEFAULT_DAILY_MAIL_LIMIT,
     updatedAt: doc?.updatedAt ?? 0,
   };
 }
@@ -195,6 +208,7 @@ const UpdateBody = z
     apiKey: str().trim().max(500).nullable().optional(),
     senderMailboxId: str().trim().max(80).optional(),
     displayName: str().trim().max(80).optional(),
+    dailyLimit: z.number().int().min(20).max(1_000_000).optional(),
   })
   .strict();
 
@@ -245,6 +259,7 @@ export function mailSettingsRoutes(deps: { mailer: Mailer }): Hono<AppEnv> {
       }
     }
     if (body.displayName !== undefined) set.displayName = body.displayName;
+    if (body.dailyLimit !== undefined) set.dailyLimit = body.dailyLimit;
 
     await rows(db).updateOne(
       { _id: DOC_ID },
@@ -274,6 +289,7 @@ export function mailSettingsRoutes(deps: { mailer: Mailer }): Hono<AppEnv> {
       {
         to,
         subject: "Test email from the AV Homes console",
+        neverQueue: true,
         text: `${user.displayName} sent this from Settings to check that email delivery works.\n\nIf you can read it, the site can send mail.`,
       },
       { requestId: c.get("requestId"), route: "POST /admin/settings/mail/test-send" },

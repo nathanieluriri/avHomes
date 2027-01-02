@@ -60,6 +60,7 @@ export const ID_PREFIXES = {
   mailDraft: "mdrf",
   pushLog: "push",
   mailFailure: "mlf",
+  mailQueue: "mlq",
   whatsappClick: "wac",
   whatsappLinkChange: "wal",
   merchRequest: "mreq",

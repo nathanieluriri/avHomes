@@ -3,9 +3,10 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Mail } from "lucide-react";
-import type { MailProvider, MailSettingsView, MailboxRef } from "@avhomes/contracts";
+import type { MailProvider, MailQueueView, MailSettingsView, MailboxRef } from "@avhomes/contracts";
 import { ApiError, api } from "@/lib/admin/client";
 import { useAsync } from "@/lib/admin/hooks";
+import { dateTime } from "@/lib/admin/format";
 import {
   Badge,
   Button,
@@ -67,8 +68,10 @@ function MailDeliveryEditor({ initial, defaultTestTo }: { initial: MailSettingsV
   const [key, setKey] = useState("");
   const [mailboxes, setMailboxes] = useState<MailboxRef[] | null>(null);
   const [sender, setSender] = useState({ mailboxId: initial.senderMailboxId, displayName: initial.displayName });
+  const [limit, setLimit] = useState(String(initial.dailyLimit));
+  const queue = useAsync((signal) => api.get<{ queue: MailQueueView }>("/admin/mail/queue", signal), []);
   const [testTo, setTestTo] = useState(defaultTestTo);
-  const [busy, setBusy] = useState<null | "key" | "clear" | "sender" | "test" | "send">(null);
+  const [busy, setBusy] = useState<null | "key" | "clear" | "sender" | "test" | "send" | "limit">(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
 
@@ -136,6 +139,15 @@ function MailDeliveryEditor({ initial, defaultTestTo }: { initial: MailSettingsV
       });
       adopt(res.mail);
       return "Sender saved.";
+    });
+
+  const saveLimit = () =>
+    run("limit", async () => {
+      const res = await api.put<{ mail: MailSettingsView }>("/admin/settings/mail", { dailyLimit: Number(limit) });
+      setMail(res.mail);
+      setLimit(String(res.mail.dailyLimit));
+      queue.reload();
+      return "Daily limit saved.";
     });
 
   const testConnection = () =>
@@ -250,6 +262,35 @@ function MailDeliveryEditor({ initial, defaultTestTo }: { initial: MailSettingsV
       )}
 
       {mail.provider !== "none" && (
+        <Field
+          label="Daily email limit"
+          hint="Your mailbox plan's limit: 1,000 on Hostinger Starter, 3,000 on Premium. Newsletters use up to 80% of it and carry on the next day."
+          as="group"
+        >
+          <div className="flex gap-2">
+            <input
+              className={inputClass}
+              type="number"
+              min={20}
+              aria-label="Daily email limit"
+              value={limit}
+              onChange={(event) => setLimit(event.target.value)}
+            />
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy !== null || !(Number(limit) >= 20) || Number(limit) === mail.dailyLimit}
+              onClick={() => void saveLimit()}
+            >
+              {busy === "limit" ? "Saving" : "Save"}
+            </Button>
+          </div>
+        </Field>
+      )}
+      {queue.error && <ErrorNote error={queue.error} onRetry={queue.reload} />}
+      {mail.provider !== "none" && queue.data && <QueueStatus queue={queue.data.queue} />}
+
+      {mail.provider !== "none" && (
         <Field label="Send a test email" hint="A real email through the same route invites and replies take." as="group">
           <div className="flex gap-2">
             <input
@@ -271,5 +312,24 @@ function MailDeliveryEditor({ initial, defaultTestTo }: { initial: MailSettingsV
         </Field>
       )}
     </Card>
+  );
+}
+
+function QueueStatus({ queue }: { queue: MailQueueView }) {
+  const waiting = queue.waiting + queue.waitingNewsletters;
+  return (
+    <div className="rounded-lg bg-mist-50 px-3 py-2 text-[12.5px] leading-relaxed text-slate-700">
+      <p>
+        {queue.sentLastDay} of {queue.dailyLimit} sent in the last 24 hours.{" "}
+        {waiting === 0
+          ? "Nothing is waiting."
+          : `${waiting} waiting${queue.waitingNewsletters > 0 ? `, ${queue.waitingNewsletters} of them newsletters` : ""}.`}
+      </p>
+      {queue.pausedUntil > 0 && (
+        <p className="mt-1 text-amber-800 [overflow-wrap:anywhere]">
+          Paused, and trying again after {dateTime(queue.pausedUntil)}: {queue.pauseReason}
+        </p>
+      )}
+    </div>
   );
 }

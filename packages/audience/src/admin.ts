@@ -36,7 +36,10 @@ import {
 } from "@avhomes/contracts";
 import { requireAuth, tokenId } from "@avhomes/identity";
 import {
+  bulkCounts,
   companySignature,
+  dropWaitingBulk,
+  enqueueBulk,
   docToEmailHtml,
   docToEmailText,
   htmlToText,
@@ -45,6 +48,7 @@ import {
   renderWith,
   sanitizeEmailHtml,
   signatureOrigin,
+  type BulkSource,
 } from "@avhomes/settings";
 
 /**
@@ -73,6 +77,7 @@ interface NewsletterDoc {
   sentAt: number | null;
   sentCount: number;
   failedCount: number;
+  queuedCount?: number;
   /** The preheader or the opening words, written at send time for the partner app. */
   summary?: string;
   createdAt: number;
@@ -112,6 +117,7 @@ function toNewsletter(doc: NewsletterDoc): Newsletter {
     sentAt: doc.sentAt,
     sentCount: doc.sentCount,
     failedCount: doc.failedCount,
+    queuedCount: doc.queuedCount ?? 0,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
     createdByName: doc.createdByName,
@@ -217,7 +223,7 @@ export async function recentNewsFor(db: Db, email: string, sinceMs: number, limi
   const row = await subscribers(db).findOne({ email }, { projection: { unsubscribedAt: 1 } });
   if (row?.unsubscribedAt) return [];
   const docs = await newsletters(db)
-    .find({ status: "sent", sentAt: { $gte: sinceMs } }, { projection: { content: 0, html: 0 } })
+    .find({ status: { $in: ["sending", "sent"] }, sentAt: { $gte: sinceMs } }, { projection: { content: 0, html: 0 } })
     .sort({ sentAt: -1, _id: -1 })
     .limit(limit)
     .toArray();
@@ -260,7 +266,7 @@ export async function unsubscribedAmong(db: Db, emails: readonly string[]): Prom
  * went out, with their own unsubscribe link when they are on the list.
  */
 export async function newsletterArticle(db: Db, origin: string, id: string, email: string): Promise<NewsArticle | null> {
-  const doc = await newsletters(db).findOne({ _id: id, status: "sent" });
+  const doc = await newsletters(db).findOne({ _id: id, status: { $in: ["sending", "sent"] }, sentAt: { $ne: null } });
   if (!doc) return null;
   const row = await subscribers(db).findOne({ email }, { projection: { _id: 1 } });
   const message = appendSignature(
@@ -319,7 +325,29 @@ function csvCell(value: string): string {
   return `"${guarded.replace(/"/gu, '""')}"`;
 }
 
-const BATCH = 100;
+/** What the mail queue needs to send a newsletter. Rendered per person at send time, so a late unsubscribe counts. */
+export const newsletterSource: BulkSource = {
+  async render(db, ref) {
+    const [letter, person] = await Promise.all([
+      newsletters(db).findOne({ _id: ref.batchId }),
+      subscribers(db).findOne({ _id: ref.refId, unsubscribedAt: null }, { projection: { email: 1 } }),
+    ]);
+    if (!letter || !person) return null;
+    return newsletterEmail(db, ref.origin, letter, { id: person._id, email: person.email });
+  },
+  async sync(db) {
+    const going = await newsletters(db)
+      .find({ status: "sending", queuedCount: { $gt: 0 } }, { projection: { _id: 1 } })
+      .toArray();
+    for (const { _id } of going) {
+      const { sent, failed, left } = await bulkCounts(db, _id);
+      await newsletters(db).updateOne(
+        { _id, status: "sending" },
+        { $set: { sentCount: sent, failedCount: failed, ...(left === 0 ? { status: "sent" as const } : {}) } },
+      );
+    }
+  },
+};
 
 export function audienceAdminRoutes(deps: {
   mailer: Mailer;
@@ -487,8 +515,9 @@ export function audienceAdminRoutes(deps: {
 
   /**
    * `test` sends one copy to the caller. `all` claims the draft (draft to
-   * sending, so a double click cannot send twice), sends in batches of 100, then
-   * records the counts.
+   * sending, so a double click cannot send twice) and queues one email per
+   * subscriber. The queue sends them within the daily limit, and `newsletterSource`
+   * keeps the counts.
    */
   routes.post("/admin/newsletters/:id/send", requireAuth(), async (c) => {
     const id = pathParam(c, "id");
@@ -507,7 +536,7 @@ export function audienceAdminRoutes(deps: {
 
     if (body.mode === "test") {
       const message = await newsletterEmail(db, origin, doc, { id: "test", email: user.email });
-      const sent = await trySend(deps.mailer, { ...message, subject: `[Test] ${message.subject}` }, ctx);
+      const sent = await trySend(deps.mailer, { ...message, subject: `[Test] ${message.subject}`, neverQueue: true }, ctx);
       if (!sent) throw new BadRequestError("The test could not be sent. Check Email delivery under Settings.");
       return c.json({ sent: 1, to: user.email });
     }
@@ -533,32 +562,30 @@ export function audienceAdminRoutes(deps: {
     const audience = await subscribers(db)
       .find({ unsubscribedAt: null }, { projection: { _id: 1, email: 1 } })
       .toArray();
-    let sent = 0;
-    let failed = 0;
-    for (let i = 0; i < audience.length; i += BATCH) {
-      const chunk = audience.slice(i, i + BATCH);
-      const messages = await Promise.all(chunk.map((s) => newsletterEmail(db, origin, claimed, { id: s._id, email: s.email })));
-      try {
-        if (deps.mailer.sendBatch) {
-          await deps.mailer.sendBatch(messages);
-          sent += messages.length;
-        } else {
-          for (const message of messages) {
-            if (await trySend(deps.mailer, message, ctx)) sent += 1;
-            else failed += 1;
-          }
-        }
-      } catch (err) {
-        failed += messages.length;
-        console.error("[newsletter]", JSON.stringify({ id, message: err instanceof Error ? err.message : String(err) }));
-      }
+    try {
+      await enqueueBulk(
+        db,
+        { batchId: id, origin, subject: claimed.subject },
+        audience.map((s) => ({ id: s._id, email: s.email })),
+      );
+    } catch (err) {
+      // Back to a draft to try again. Anybody it already reached stays recorded and is not sent a second copy.
+      await dropWaitingBulk(db, id);
+      await newsletters(db).updateOne({ _id: id, status: "sending" }, { $set: { status: "draft" }, $inc: { revision: 1 } });
+      throw err;
     }
 
-    const summary = newsSummary(claimed);
+    const now = Date.now();
     const after = await newsletters(db).findOneAndUpdate(
       { _id: id },
       {
-        $set: { status: "sent", sentAt: Date.now(), sentCount: sent, failedCount: failed, summary, updatedAt: Date.now() },
+        $set: {
+          status: audience.length === 0 ? "sent" : "sending",
+          sentAt: now,
+          queuedCount: audience.length,
+          summary: newsSummary(claimed),
+          updatedAt: now,
+        },
         $inc: { revision: 1 },
       },
       { returnDocument: "after" },
@@ -570,7 +597,7 @@ export function audienceAdminRoutes(deps: {
         console.error("[newsletter]", JSON.stringify({ id, announce: err instanceof Error ? err.message : String(err) }));
       }
     }
-    return c.json({ newsletter: after ? toNewsletter(after) : null, sent, failed });
+    return c.json({ newsletter: after ? toNewsletter(after) : null, queued: audience.length });
   });
 
   return routes;

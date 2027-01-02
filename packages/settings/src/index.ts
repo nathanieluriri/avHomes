@@ -6,7 +6,7 @@ export {
   settingsPublicRoutes,
   type PublicSiteSettings,
 } from "./settings";
-export { appMailer, forgetMailSender, mailSettingsRoutes, readMailSettings, senderChosen } from "./mail";
+export { appMailer, forgetMailSender, mailSettingsRoutes, queueTransport, readMailSettings, senderChosen } from "./mail";
 export {
   companySignature,
   enquirySignature,
@@ -18,6 +18,17 @@ export {
   type MySignatureResponse,
 } from "./signature";
 export { mailboxRoutes } from "./mailbox";
+export {
+  bulkCounts,
+  drainMailQueue,
+  dropWaitingBulk,
+  enqueueBulk,
+  mailQueueCronRoutes,
+  mailQueueRoutes,
+  queueingMailer,
+  readMailQueue,
+  type BulkSource,
+} from "./mail-queue";
 export { mailFailureRoutes, openMailFailures, recordingMailer, type MailFailureHook } from "./mail-failures";
 export {
   ensureMailWatch,

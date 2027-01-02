@@ -129,7 +129,9 @@ export default function NewslettersPage() {
                 <span className="block text-xs text-slate-600">
                   {n.status === "sent" && n.sentAt
                     ? `Sent ${shortDate(n.sentAt)} to ${n.sentCount}${n.failedCount ? `, ${n.failedCount} failed` : ""}`
-                    : `Edited ${shortDate(n.updatedAt)} by ${n.createdByName}`}
+                    : n.status === "sending" && n.queuedCount > 0
+                      ? `${n.sentCount} of ${n.queuedCount} sent so far${n.failedCount ? `, ${n.failedCount} failed` : ""}`
+                      : `Edited ${shortDate(n.updatedAt)} by ${n.createdByName}`}
                 </span>
               </span>
               <Badge tone={TONE[n.status]}>{LABEL[n.status]}</Badge>

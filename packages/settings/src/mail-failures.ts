@@ -41,12 +41,12 @@ function toFailure(doc: FailureDoc): MailFailure {
   return { id: doc._id, to: doc.to, subject: doc.subject, reason: doc.reason, at: doc.at };
 }
 
-/** Told about each batch of failures once it is written, e.g. to notify the owner. */
+/** Told about each failure once it is written, e.g. to notify the owner. */
 export type MailFailureHook = (db: Db, failures: MailFailure[]) => Promise<void>;
 
-async function record(
+export async function recordMailFailure(
   resolveDb: () => Promise<Db>,
-  messages: MailMessage[],
+  message: Pick<MailMessage, "to" | "subject">,
   err: unknown,
   onFailure: MailFailureHook | undefined,
 ): Promise<void> {
@@ -54,17 +54,16 @@ async function record(
     const db = await resolveDb();
     const now = Date.now();
     const reason = (err instanceof Error ? err.message : String(err)).replace(/\s+/gu, " ").slice(0, 300);
-    const docs: FailureDoc[] = messages.map((message, i) => ({
-      _id: newId("mlf", now + i),
+    const doc: FailureDoc = {
+      _id: newId("mlf", now),
       to: message.to.slice(0, 320),
       subject: message.subject.slice(0, 300),
       reason,
       at: now,
       expiresAtDate: new Date(now + KEPT_MS),
-    }));
-    if (docs.length === 0) return;
-    await rows(db).insertMany(docs);
-    await onFailure?.(db, docs.map(toFailure));
+    };
+    await rows(db).insertOne(doc);
+    await onFailure?.(db, [toFailure(doc)]);
   } catch (recordErr) {
     // The send's own error is what the caller sees. This one is only logged.
     console.error(
@@ -85,22 +84,10 @@ export function recordingMailer(inner: Mailer, resolveDb: () => Promise<Db>, onF
       try {
         await inner.send(message);
       } catch (err) {
-        await record(resolveDb, [message], err, onFailure);
+        await recordMailFailure(resolveDb, message, err, onFailure);
         throw err;
       }
     },
-    ...(inner.sendBatch
-      ? {
-          async sendBatch(messages: MailMessage[]) {
-            try {
-              await inner.sendBatch?.(messages);
-            } catch (err) {
-              await record(resolveDb, messages, err, onFailure);
-              throw err;
-            }
-          },
-        }
-      : {}),
   };
 }
 

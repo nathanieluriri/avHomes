@@ -21,7 +21,25 @@ export interface MailSettingsView {
   senderAddress: string;
   displayName: string;
   resendConfigured: boolean;
+  /** Emails the site may send in any 24 hours. */
+  dailyLimit: number;
   updatedAt: number;
+}
+
+/** Hostinger's Starter plan, per mailbox. */
+export const DEFAULT_DAILY_MAIL_LIMIT = 1000;
+
+export interface MailQueueView {
+  /** Replies, invites, codes and notices held for a retry. */
+  waiting: number;
+  waitingNewsletters: number;
+  sentLastDay: number;
+  dailyLimit: number;
+  /** Newsletters stop here, and the rest of the day's limit is kept for other mail. */
+  newsletterLimit: number;
+  /** 0 unless the provider asked the site to slow down. */
+  pausedUntil: number;
+  pauseReason: string;
 }
 
 export interface MailboxRef {

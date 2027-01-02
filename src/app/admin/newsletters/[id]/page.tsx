@@ -138,7 +138,7 @@ function Editor({ initial }: { initial: Newsletter }) {
     setActionError(null);
     setNotice(null);
     try {
-      const res = await api.post<{ sent: number; failed?: number; to?: string; newsletter?: Newsletter | null }>(
+      const res = await api.post<{ queued?: number; to?: string; newsletter?: Newsletter | null }>(
         `/admin/newsletters/${saved.id}/send`,
         { mode, baseRevision: saved.revision },
       );
@@ -147,7 +147,9 @@ function Editor({ initial }: { initial: Newsletter }) {
       } else {
         if (res.newsletter) setLetter(res.newsletter);
         setPreviewing(true);
-        setNotice(`Sent to ${res.sent} subscriber${res.sent === 1 ? "" : "s"}${res.failed ? `. ${res.failed} failed.` : "."}`);
+        setNotice(
+          `Queued for ${res.queued} subscriber${res.queued === 1 ? "" : "s"}. It goes out a few a minute, and carries on the next day if the daily email limit is reached.`,
+        );
       }
     } catch (err) {
       setActionError(asApiError(err));
@@ -172,9 +174,11 @@ function Editor({ initial }: { initial: Newsletter }) {
         icon={Mail}
         backTo="/admin/newsletters"
         backLabel="Newsletters"
-        badge={<Badge tone={sent ? "green" : "amber"}>{sent ? "Sent" : "Draft"}</Badge>}
+        badge={<Badge tone={letter.status === "sending" ? "wine" : sent ? "green" : "amber"}>{letter.status === "sending" ? "Sending" : sent ? "Sent" : "Draft"}</Badge>}
         subtitle={
-          letter.sentAt
+          letter.status === "sending"
+            ? `${letter.sentCount} of ${letter.queuedCount} sent so far${letter.failedCount ? `, ${letter.failedCount} failed` : ""}. Reload to update.`
+            : letter.sentAt
             ? `Sent ${shortDate(letter.sentAt)} to ${letter.sentCount} subscriber${letter.sentCount === 1 ? "" : "s"}${letter.failedCount ? `, ${letter.failedCount} failed` : ""}.`
             : dirty
               ? "You have unsaved changes."

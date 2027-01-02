@@ -68,6 +68,9 @@ import {
   emailTemplateRoutes,
   renderEmail,
   mailFailureRoutes,
+  mailQueueCronRoutes,
+  mailQueueRoutes,
+  queueTransport,
   mailHookRoutes,
   mailSettingsRoutes,
   mailWatchRoutes,
@@ -85,6 +88,7 @@ import {
   audienceAdminRoutes,
   audiencePublicRoutes,
   newsletterArticle,
+  newsletterSource,
   recentNewsFor,
   subscribeAddress,
   unsubscribePublicRoutes,
@@ -115,7 +119,7 @@ import { healthRoutes } from "./health";
 import { awaitingCloseRoutes } from "./awaiting-close";
 import { tutorialsRoutes } from "./tutorials";
 import { developerNotifier, notificationsRoutes } from "./notifications";
-import { getWorkerBindings } from "./worker-env";
+import { getWorkerBindings, type WorkerBindings } from "./worker-env";
 import { assistantRoutes } from "@avhomes/assistant";
 
 /**
@@ -263,6 +267,22 @@ const announceMailFailure: MailFailureHook = async (db, failures) => {
   );
 };
 
+const requestDbs = new WeakMap<WorkerBindings, Promise<Db>>();
+
+/** One connection per Worker request, however many times the mailer and the routes ask for it. */
+function requestDb(): Promise<Db> {
+  const request = getWorkerBindings();
+  if (!request) return getDb(databaseConfig());
+  const open = requestDbs.get(request);
+  if (open) return open;
+  const fresh = getDb(databaseConfig()).catch((err: unknown) => {
+    requestDbs.delete(request);
+    throw err;
+  });
+  requestDbs.set(request, fresh);
+  return fresh;
+}
+
 export function createApp(deps: AppDeps = {}): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
@@ -271,7 +291,7 @@ export function createApp(deps: AppDeps = {}): Hono<AppEnv> {
       ? deps.db
       : deps.db
         ? async () => deps.db as Db
-        : async () => getDb(databaseConfig());
+        : requestDb;
 
   const resolveAi = (): AiBinding | undefined =>
     typeof deps.ai === "function" ? deps.ai() : (deps.ai ?? getWorkerBindings()?.AI);
@@ -441,6 +461,14 @@ export function createApp(deps: AppDeps = {}): Hono<AppEnv> {
    * sealed copy before anything is read.
    */
   app.route(API_PREFIX, mailHookRoutes({ onNewMail: announceMail }));
+  app.route(
+    API_PREFIX,
+    mailQueueCronRoutes({
+      transport: deps.mailer ?? queueTransport(resolveDb),
+      bulk: newsletterSource,
+      onFailure: announceMailFailure,
+    }),
+  );
   /* The daily plan reminders. Its authority is the platform's CRON_SECRET bearer; it reads no cookie. */
   app.route(
     API_PREFIX,
@@ -623,6 +651,7 @@ export function createApp(deps: AppDeps = {}): Hono<AppEnv> {
   app.route(API_PREFIX, mailStateRoutes());
   app.route(API_PREFIX, mailWatchRoutes());
   app.route(API_PREFIX, mailFailureRoutes());
+  app.route(API_PREFIX, mailQueueRoutes());
   app.route(API_PREFIX, signatureRoutes({ senderChosen }));
   app.route(API_PREFIX, emailTemplateRoutes({ mailer, origin: requestOrigin, notify }));
   /*

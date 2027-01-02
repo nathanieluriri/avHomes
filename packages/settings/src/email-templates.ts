@@ -582,6 +582,7 @@ export function emailTemplateRoutes(deps: {
         text: email.text,
         html: email.html,
         signature: await sampleSignature(c, key),
+        neverQueue: true,
       },
       { requestId: c.get("requestId"), route: "POST /admin/email-templates/:key/test" },
     );

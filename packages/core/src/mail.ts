@@ -25,14 +25,26 @@ export interface MailMessage {
    * `false` means none. Transports never read it.
    */
   signature?: { html: string; text: string } | false;
+  /** A code somebody is waiting for: ignores the daily budget and leads the queue. */
+  urgent?: boolean;
+  /** Useless after this moment, so a queued copy is dropped rather than sent late. */
+  expiresAt?: number;
+  /** Send it now or fail, never queue it. For test emails, whose point is the answer. */
+  neverQueue?: boolean;
+}
+
+/** `Retry-After` in milliseconds, from either of its two forms. */
+export function retryAfterMs(res: Response): number | undefined {
+  const raw = res.headers.get("retry-after");
+  if (!raw) return undefined;
+  const ms = /^\d+$/u.test(raw.trim()) ? Number(raw) * 1000 : Date.parse(raw) - Date.now();
+  return Number.isFinite(ms) && ms > 0 ? ms : undefined;
 }
 
 export interface Mailer {
   /** May be async: a provider configured in settings has to read them first. */
   assertConfigured(): void | Promise<void>;
   send(message: MailMessage): Promise<void>;
-  /** Up to 100 messages in one request. Optional; callers fall back to `send`. */
-  sendBatch?(messages: MailMessage[]): Promise<void>;
 }
 
 /**
@@ -102,34 +114,10 @@ export function resendMailer(): Mailer {
         // The body carries Resend's own reason, which is the difference between
         // "your domain is not verified" and an unexplained 4xx.
         const detail = await res.text().catch(() => "");
-        throw new UpstreamError("resend", `${res.status} ${detail.slice(0, 300)}`);
-      }
-    },
-    async sendBatch(messages) {
-      const { key, from } = config();
-      let res: Response;
-      try {
-        res = await fetch("https://api.resend.com/emails/batch", {
-          method: "POST",
-          headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-          body: JSON.stringify(
-            messages.map((message) => ({
-              from,
-              to: [message.to],
-              subject: message.subject,
-              text: message.text,
-              ...(message.html ? { html: message.html } : {}),
-              ...(message.replyTo ? { reply_to: [message.replyTo] } : {}),
-              ...(message.headers ? { headers: message.headers } : {}),
-            })),
-          ),
+        throw new UpstreamError("resend", `${res.status} ${detail.slice(0, 300)}`, {
+          status: res.status,
+          retryAfterMs: retryAfterMs(res),
         });
-      } catch (err) {
-        throw new UpstreamError("resend", err instanceof Error ? err.message : "network failure");
-      }
-      if (!res.ok) {
-        const detail = await res.text().catch(() => "");
-        throw new UpstreamError("resend", `${res.status} ${detail.slice(0, 300)}`);
       }
     },
   };
