@@ -351,3 +351,9 @@
 .lp-pill button { display: flex; align-items: center; gap: 6px; height: 2rem; padding: 0 0.75rem; border: 0; border-radius: 999px; background: none; color: #fff; font: inherit; font-size: 0.8125rem; white-space: nowrap; cursor: pointer; }
 .lp-pill button:hover { background: rgb(255 255 255 / 0.1); }
 @keyframes lp-pill-in { from { opacity: 0; transform: translate(-50%, -80%) scale(0.94); } }
+.lp-form { display: grid; gap: 0.75rem; }
+.lp-form > label, .lp-form__group { display: grid; gap: 4px; font-size: 0.75rem; font-weight: 500; color: var(--lp-sub); }
+.lp-form > label > :is(input, select) { width: 100%; min-width: 0; padding: 0.5rem 0.75rem; border: 1px solid var(--lp-line); border-radius: 0.5rem; background: var(--lp-surface); color: var(--lp-strong); font: inherit; font-size: 0.8125rem; }
+.lp-form > label > :is(input, select)[aria-invalid='true'] { border-color: var(--lp-bad); }
+.lp-form__bad { color: var(--lp-bad); font-weight: 400; }
+@media (pointer: coarse) { .lp-form > label > :is(input, select) { font-size: 1rem; } }

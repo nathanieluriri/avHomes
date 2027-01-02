@@ -1,8 +1,22 @@
-import type { EmailSetupBlock, MailQueueView, MailSettingsView, MailboxSummary } from "@avhomes/contracts";
+import type { EmailSetupBlock, MailFailuresResponse, MailQueueView, MailSettingsView, MailboxSummary } from "@avhomes/contracts";
 import { z } from "zod";
 import { Unclear, define, type AssistantTool, type ToolResult } from "./scope";
 
 const limitWords = (n: number) => `${n.toLocaleString("en-NG")} a day`;
+
+function didNotSend({ items, missed, open, clearedAt }: MailFailuresResponse, now: number) {
+  const unsent = items.filter((i) => i.at > clearedAt && i.resentAt === null);
+  const hours = Math.round((now - (unsent[0]?.at ?? now)) / 3_600_000);
+  return {
+    emails: open,
+    lastOne: hours < 1 ? "less than an hour ago" : `${hours} hours ago`,
+    because: unsent.some((i) => i.reason.includes("429"))
+      ? "Hostinger refused them for arriving too many at once. Email is now spaced out and waits its turn when that happens."
+      : (unsent[0]?.reason ?? ""),
+    canBeSentAgain: missed.map((m) => `${m.subject} (${m.people})`),
+    where: "Settings, Email that did not send. Send again is on the ones that can be, and Mark all as seen clears the alert.",
+  };
+}
 
 const setUpEmail = define({
   description:
@@ -20,9 +34,10 @@ const setUpEmail = define({
     test: z.boolean().nullish(),
   }),
   run: async (scope, a): Promise<ToolResult> => {
-    const [{ mail }, { queue }] = await Promise.all([
+    const [{ mail }, { queue }, failures] = await Promise.all([
       scope.read<{ mail: MailSettingsView }>("/admin/settings/mail"),
       scope.read<{ queue: MailQueueView }>("/admin/mail/queue"),
+      scope.read<MailFailuresResponse>("/admin/mail/failures"),
     ]);
     if (mail.provider === "none") throw new Unclear("Email is not set up yet. Tell them to paste a Hostinger API key under Settings, Email delivery first, and never to paste it in this chat.");
     const mailboxes = mail.provider === "hostinger" ? (await scope.read<{ mailboxes: MailboxSummary[] }>("/admin/mail/mailboxes")).mailboxes : [];
@@ -48,6 +63,7 @@ const setUpEmail = define({
       waitingToSend: queue.waiting,
       newsletterEmailsWaiting: queue.waitingNewsletters,
       ...(queue.pausedUntil > 0 ? { pausedBecause: queue.pauseReason } : {}),
+      ...(failures.open > 0 ? { didNotSend: didNotSend(failures, scope.now) } : {}),
     };
     if (!changing && !a.test) {
       return { data: { now: state, ...(a.daily_limit || picked ? { note: "It is already set that way, so there is nothing to save." } : {}) } };

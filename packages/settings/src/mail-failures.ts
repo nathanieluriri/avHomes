@@ -1,8 +1,18 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { COLLECTIONS, collection, type Db } from "@avhomes/db";
-import { currentDb, newId, readJsonOrEmpty, type AppEnv, type Mailer, type MailMessage } from "@avhomes/core";
-import type { MailFailure, MailFailuresResponse } from "@avhomes/contracts";
+import {
+  BadRequestError,
+  currentDb,
+  newId,
+  readJson,
+  readJsonOrEmpty,
+  requestOrigin,
+  type AppEnv,
+  type Mailer,
+  type MailMessage,
+} from "@avhomes/core";
+import type { MailFailure, MailFailuresResponse, MissedMail } from "@avhomes/contracts";
 import { requireAdmin } from "@avhomes/identity";
 
 /**
@@ -22,6 +32,7 @@ interface FailureDoc {
   subject: string;
   reason: string;
   at: number;
+  resentAt?: number | null;
   expiresAtDate: Date;
 }
 
@@ -38,7 +49,7 @@ function rows(db: Db) {
 }
 
 function toFailure(doc: FailureDoc): MailFailure {
-  return { id: doc._id, to: doc.to, subject: doc.subject, reason: doc.reason, at: doc.at };
+  return { id: doc._id, to: doc.to, subject: doc.subject, reason: doc.reason, at: doc.at, resentAt: doc.resentAt ?? null };
 }
 
 /** Told about each failure once it is written, e.g. to notify the owner. */
@@ -96,28 +107,77 @@ async function clearedAt(db: Db): Promise<number> {
   return doc?.clearedAt ?? 0;
 }
 
-/** Failures since the owner last cleared the list. The health alert reads this. */
+/** Failures since the owner last cleared the list, less the ones sent again. The health alert reads this. */
 export async function openMailFailures(db: Db): Promise<{ count: number; lastAt: number }> {
   const since = await clearedAt(db);
   const [count, last] = await Promise.all([
-    rows(db).countDocuments({ at: { $gt: since } }),
-    rows(db).findOne({ at: { $gt: since } }, { sort: { at: -1 }, projection: { at: 1 } }),
+    rows(db).countDocuments({ at: { $gt: since }, resentAt: null }),
+    rows(db).findOne({ at: { $gt: since }, resentAt: null }, { sort: { at: -1 }, projection: { at: 1 } }),
   ]);
   return { count, lastAt: last?.at ?? 0 };
 }
 
-export function mailFailureRoutes(): Hono<AppEnv> {
+/* ─────────────────────────────── sending again ──────────────────────────── */
+
+/**
+ * Something that can write a missed email afresh. The failure rows hold no
+ * body, so only mail the site can build again from its own records qualifies.
+ */
+export interface MissedMailSender {
+  /** The id to send from, or null when this subject is not one of its own. */
+  find(db: Db, subject: string): Promise<string | null>;
+  /** Returns how many people it is going to. */
+  send(db: Db, id: string, emails: string[], ctx: { origin: string; requestId: string; route: string }): Promise<number>;
+}
+
+/** Older news is not worth sending late. */
+const RESEND_WITHIN_MS = 14 * 24 * 60 * 60 * 1000;
+
+const missedFilter = (now: number) => ({
+  at: { $gt: now - RESEND_WITHIN_MS },
+  resentAt: null,
+  reason: { $not: /may have been delivered/u },
+});
+
+async function missedMail(db: Db, senders: MissedMailSender[]): Promise<MissedMail[]> {
+  const docs = await rows(db)
+    .find(missedFilter(Date.now()), { sort: { at: -1 }, limit: 5_000, projection: { to: 1, subject: 1, reason: 1, at: 1 } })
+    .toArray();
+  const bySubject = new Map<string, FailureDoc[]>();
+  for (const doc of docs) bySubject.set(doc.subject, [...(bySubject.get(doc.subject) ?? []), doc]);
+
+  const out: MissedMail[] = [];
+  for (const [subject, group] of [...bySubject].slice(0, 20)) {
+    if ((await senderFor(db, senders, subject)) === null) continue;
+    // Newsletters once failed as a whole batch, including whoever the provider had already taken.
+    const batches = new Map(group.map((doc) => [doc.at, /(\d+) of (\d+) failed/u.exec(doc.reason)]));
+    const reached = [...batches.values()].reduce((sum, m) => sum + (m ? Number(m[2]) - Number(m[1]) : 0), 0);
+    out.push({ subject, people: new Set(group.map((doc) => doc.to)).size, reached, lastAt: group[0]!.at });
+  }
+  return out;
+}
+
+async function senderFor(db: Db, senders: MissedMailSender[], subject: string) {
+  for (const sender of senders) {
+    const id = await sender.find(db, subject);
+    if (id !== null) return { sender, id };
+  }
+  return null;
+}
+
+export function mailFailureRoutes(deps: { mailer: Mailer; senders: MissedMailSender[] }): Hono<AppEnv> {
   const routes = new Hono<AppEnv>();
 
   /* Owner and developer: `/api/admin/mail` falls to the gate's `danger` catch-all. */
   routes.get("/admin/mail/failures", requireAdmin(), async (c) => {
     const db = await currentDb(c);
-    const [docs, open, cleared] = await Promise.all([
+    const [docs, open, cleared, missed] = await Promise.all([
       rows(db).find({}, { sort: { at: -1 }, limit: 50 }).toArray(),
       openMailFailures(db),
       clearedAt(db),
+      missedMail(db, deps.senders),
     ]);
-    const out: MailFailuresResponse = { items: docs.map(toFailure), open: open.count, clearedAt: cleared };
+    const out: MailFailuresResponse = { items: docs.map(toFailure), missed, open: open.count, clearedAt: cleared };
     return c.json(out);
   });
 
@@ -131,6 +191,32 @@ export function mailFailureRoutes(): Hono<AppEnv> {
       { upsert: true },
     );
     return c.json({ ok: true });
+  });
+
+  /* The rows are claimed first, so a double click cannot send twice. */
+  routes.post("/admin/mail/failures/resend", requireAdmin(), async (c) => {
+    const { subject } = await readJson(c, z.object({ subject: z.string().min(1).max(300) }).strict());
+    const db = await currentDb(c);
+    const found = await senderFor(db, deps.senders, subject);
+    if (!found) throw new BadRequestError("The site cannot write that email again. Send it from where it was first sent.");
+    await deps.mailer.assertConfigured();
+
+    const now = Date.now();
+    const claim = await rows(db).updateMany({ ...missedFilter(now), subject }, { $set: { resentAt: now } });
+    if (claim.modifiedCount === 0) throw new BadRequestError("That one was already sent again.");
+    const mine = { subject, resentAt: now };
+    try {
+      const emails = await rows(db).distinct("to", mine);
+      const people = await found.sender.send(db, found.id, emails, {
+        origin: requestOrigin(c.req),
+        requestId: c.get("requestId"),
+        route: "POST /admin/mail/failures/resend",
+      });
+      return c.json({ people });
+    } catch (err) {
+      await rows(db).updateMany(mine, { $unset: { resentAt: "" } });
+      throw err;
+    }
   });
 
   return routes;

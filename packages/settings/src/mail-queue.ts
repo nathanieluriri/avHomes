@@ -58,6 +58,7 @@ interface StateDoc {
   runUntil?: number;
   pausedUntil?: number;
   pauseReason?: string;
+  limited?: boolean;
   strikes?: number;
 }
 
@@ -66,7 +67,8 @@ const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 const LEASE_MS = 3 * MINUTE;
 const RUN_MS = 45_000;
-const PER_RUN = 10;
+/** Hostinger took about ten in a burst before refusing, and a run starts every minute. */
+const PER_RUN = 6;
 /** Hostinger limits sends per second as well as per minute and per hour. */
 const SPACING_MS = 1_200;
 const MAX_ATTEMPTS = 6;
@@ -117,13 +119,16 @@ export function judge(err: unknown): Verdict {
 }
 
 async function pause(db: Db, err: unknown, now: number): Promise<number> {
-  const strikes = (await states(db).findOne({ _id: STATE_ID }))?.strikes ?? 0;
+  const state = await states(db).findOne({ _id: STATE_ID });
+  // Several refusals during one pause are one strike, or a burst would stretch it to an hour.
+  const during = (state?.pausedUntil ?? 0) > now;
+  const strikes = Math.max((state?.strikes ?? 0) - (during ? 1 : 0), 0);
   const asked = err instanceof UpstreamError ? err.answer.retryAfterMs : undefined;
   const wait = asked ?? Math.min(5 * MINUTE * 2 ** strikes, 60 * MINUTE);
   const until = now + Math.min(wait, DAY);
   await states(db).updateOne(
     { _id: STATE_ID },
-    { $max: { pausedUntil: until }, $set: { pauseReason: reasonOf(err), strikes: Math.min(strikes + 1, 10) } },
+    { $max: { pausedUntil: until }, $set: { pauseReason: reasonOf(err), limited: judge(err) === "limited", strikes: Math.min(strikes + 1, 10) } },
     { upsert: true },
   );
   return until;
@@ -174,11 +179,14 @@ export function queueingMailer(inner: Mailer, resolveDb: () => Promise<Db>): Mai
       const now = Date.now();
 
       if (rank === NORMAL && !message.neverQueue) {
-        const full = await Promise.all([sentInLastDay(db, now), dailyLimit(db)]).then(
-          ([sent, limit]) => sent >= limit,
-          () => false,
+        const nextAt = await Promise.all([sentInLastDay(db, now), dailyLimit(db), states(db).findOne({ _id: STATE_ID })]).then(
+          ([sent, limit, state]) => {
+            if (state?.limited && (state.pausedUntil ?? 0) > now) return state.pausedUntil!;
+            return sent >= limit ? now : null;
+          },
+          () => null,
         );
-        if (full) return enqueue(db, message, now, now);
+        if (nextAt !== null) return enqueue(db, message, nextAt, now);
       }
 
       try {
@@ -255,6 +263,11 @@ export async function enqueueBulk(
 /** Takes back what has not gone out yet. */
 export async function dropWaitingBulk(db: Db, batchId: string): Promise<void> {
   await rows(db).deleteMany({ batchId, state: "waiting" });
+}
+
+/** Clears these people's failed rows, so queueing the batch again reaches them. */
+export async function dropFailedBulk(db: Db, batchId: string, refIds: string[]): Promise<void> {
+  await rows(db).deleteMany({ batchId, state: "failed", refId: { $in: refIds } });
 }
 
 export async function bulkCounts(db: Db, batchId: string): Promise<{ sent: number; failed: number; left: number }> {
@@ -376,7 +389,7 @@ export async function drainMailQueue(db: Db, deps: DrainDeps): Promise<{ sent: n
     if (sent > 0 && !paused) {
       await states(db).updateOne(
         { _id: STATE_ID, pausedUntil: { $lte: started } },
-        { $set: { strikes: 0 }, $unset: { pausedUntil: "", pauseReason: "" } },
+        { $set: { strikes: 0 }, $unset: { pausedUntil: "", pauseReason: "", limited: "" } },
       );
     }
     await deps.bulk?.sync(db);

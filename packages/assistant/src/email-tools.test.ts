@@ -7,6 +7,12 @@ import type { Read, ToolScope } from "./scope";
 const RECORDS: Record<string, unknown> = {
   "/admin/settings/mail": { mail: { provider: "hostinger", dailyLimit: 1000, senderMailboxId: "", senderAddress: "" } },
   "/admin/mail/queue": { queue: { waiting: 2, waitingNewsletters: 0, sentLastDay: 40, pausedUntil: 0, pauseReason: "" } },
+  "/admin/mail/failures": {
+    items: [{ id: "f1", to: "a@example.com", subject: "Hello", reason: "hostinger: 429 ERR_RATE_LIMITED", at: Date.now(), resentAt: null }],
+    missed: [{ subject: "Hello", people: 1, reached: 0, lastAt: Date.now() }],
+    open: 1,
+    clearedAt: 0,
+  },
   "/admin/mail/mailboxes": { mailboxes: [{ resourceId: "m1", address: "info@avhomesltd.com" }, { resourceId: "m2", address: "sales@avhomesltd.com" }] },
 };
 
@@ -52,6 +58,7 @@ test("asking only to look changes nothing", async () => {
   const { blocks, heard } = await ask("owner", {});
   assert.equal(blocks.length, 0);
   assert.match(heard[1]!, /"sentInTheLast24Hours":40/u);
+  assert.match(heard[1]!, /too many at once/u);
 });
 
 test("he never claims to have saved it", async () => {

@@ -39,6 +39,7 @@ import {
   bulkCounts,
   companySignature,
   dropWaitingBulk,
+  dropFailedBulk,
   enqueueBulk,
   docToEmailHtml,
   docToEmailText,
@@ -49,6 +50,7 @@ import {
   sanitizeEmailHtml,
   signatureOrigin,
   type BulkSource,
+  type MissedMailSender,
 } from "@avhomes/settings";
 
 /**
@@ -78,6 +80,8 @@ interface NewsletterDoc {
   sentCount: number;
   failedCount: number;
   queuedCount?: number;
+  /** Sent before the queue kept the counts. */
+  sentBefore?: number;
   /** The preheader or the opening words, written at send time for the partner app. */
   summary?: string;
   createdAt: number;
@@ -337,15 +341,55 @@ export const newsletterSource: BulkSource = {
   },
   async sync(db) {
     const going = await newsletters(db)
-      .find({ status: "sending", queuedCount: { $gt: 0 } }, { projection: { _id: 1 } })
+      .find({ status: "sending", queuedCount: { $gt: 0 } }, { projection: { _id: 1, sentBefore: 1 } })
       .toArray();
-    for (const { _id } of going) {
+    for (const { _id, sentBefore = 0 } of going) {
       const { sent, failed, left } = await bulkCounts(db, _id);
       await newsletters(db).updateOne(
         { _id, status: "sending" },
-        { $set: { sentCount: sent, failedCount: failed, ...(left === 0 ? { status: "sent" as const } : {}) } },
+        { $set: { sentCount: sentBefore + sent, failedCount: failed, ...(left === 0 ? { status: "sent" as const } : {}) } },
       );
     }
+  },
+};
+
+/** Sends a newsletter again to the people it did not reach. Anybody who has since unsubscribed is left out. */
+export const missedNewsletters: MissedMailSender = {
+  async find(db, subject) {
+    const letter = await newsletters(db).findOne(
+      { subject, sentAt: { $ne: null }, status: { $in: ["sending", "sent"] } },
+      { sort: { sentAt: -1 }, projection: { _id: 1 } },
+    );
+    return letter?._id ?? null;
+  },
+  async send(db, id, emails, ctx) {
+    const [letter, people] = await Promise.all([
+      newsletters(db).findOne({ _id: id }),
+      subscribers(db).find({ email: { $in: emails }, unsubscribedAt: null }, { projection: { _id: 1, email: 1 } }).toArray(),
+    ]);
+    if (!letter || people.length === 0) return 0;
+    await dropFailedBulk(db, id, people.map((p) => p._id));
+    await enqueueBulk(
+      db,
+      { batchId: id, origin: ctx.origin, subject: letter.subject },
+      people.map((p) => ({ id: p._id, email: p.email })),
+    );
+    const sentBefore = letter.sentBefore ?? (letter.queuedCount ? 0 : letter.sentCount);
+    const { sent, failed, left } = await bulkCounts(db, id);
+    await newsletters(db).updateOne(
+      { _id: id },
+      {
+        $set: {
+          status: "sending",
+          sentBefore,
+          sentCount: sentBefore + sent,
+          failedCount: failed,
+          queuedCount: sentBefore + sent + failed + left,
+          updatedAt: Date.now(),
+        },
+      },
+    );
+    return people.length;
   },
 };
 

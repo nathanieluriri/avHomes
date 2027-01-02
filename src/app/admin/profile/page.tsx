@@ -13,7 +13,7 @@ import {
   type SignaturePrefs,
 } from "@avhomes/contracts";
 import { ApiError, api } from "@/lib/admin/client";
-import { useAsync, useSession } from "@/lib/admin/hooks";
+import { useAsync, useHashTarget, useSession } from "@/lib/admin/hooks";
 import ImagePicker from "@/components/admin/ImagePicker";
 import { SaveBar } from "@/components/admin/SaveBar";
 import { SignatureEditor } from "@/components/admin/mail/SignatureEditor";
@@ -129,6 +129,7 @@ function ProfileEditor({
   const standard = signature ? renderSignature(person, signature.company) : null;
   const gaps = personSignatureGaps(person);
 
+  useHashTarget();
   useSignatureSaved((saved) => {
     if (saved.whose !== "mine") return;
     setSigSaved(saved.prefs);
