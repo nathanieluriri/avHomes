@@ -10,6 +10,7 @@ import {
   OWNERSHIP_LABEL,
   SPOTLIGHT_GUIDES,
   hasDomain,
+  isAdminRole,
   isScopedRole,
   listingPublishBlockers,
   type AccountsSummary,
@@ -35,6 +36,7 @@ import { z } from "zod";
 import { LISTS, listsFor, readList, type ListName } from "./lists";
 import { lagosDay, sayDay } from "./period";
 import { Unclear, define, type AssistantTool, type ToolResult, type ToolScope } from "./scope";
+import { EMAIL_TOOLS } from "./email-tools";
 import { SIGNATURE_TOOLS } from "./signature-tools";
 import { PERIOD_PROPS, Period, Text, change, day, money, namesPeriod, noAccess, num, oneOf, percent, plural, say, tableOf, tidy, when, type Cell } from "./words";
 
@@ -481,5 +483,6 @@ export function consoleTools(scope: Pick<ToolScope, "user">): Record<string, Ass
     ...(kinds.length ? { open_record: openRecord(kinds) } : {}),
     what_needs_me: whatNeedsMe,
     ...SIGNATURE_TOOLS,
+    ...(isAdminRole(role) ? EMAIL_TOOLS : {}),
   };
 }

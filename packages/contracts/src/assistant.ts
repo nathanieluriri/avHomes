@@ -67,7 +67,16 @@ export interface SignatureBlock extends BlockHead {
   details?: { name?: string; title?: string; phone?: string };
 }
 
-export type AssistantBlock = StatsBlock | TableBlock | BarsBlock | DaysBlock | GuideBlock | TodoBlock | SignatureBlock;
+/** Email sending changes Loopy prepared. They are saved, and the test sent, only when the person presses the button. */
+export interface EmailSetupBlock extends BlockHead {
+  kind: "email-setup";
+  changes: { dailyLimit?: number; senderMailboxId?: string };
+  rows: { label: string; value: string; was?: string }[];
+  /** Always the person's own address. */
+  testTo: string | null;
+}
+
+export type AssistantBlock = StatsBlock | TableBlock | BarsBlock | DaysBlock | GuideBlock | TodoBlock | SignatureBlock | EmailSetupBlock;
 
 export interface AssistantMessage {
   id: string;

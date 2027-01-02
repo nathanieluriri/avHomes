@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ArrowRight, Check, Footprints } from "lucide-react";
 import type { AssistantBlock, BarsBlock, DaysBlock, GuideLink } from "@avhomes/contracts";
 import { useDone } from "./done";
+import { EmailSetupCard } from "./EmailSetupCard";
 import { SignatureCard } from "./SignatureCard";
 
 /** Starts a walkthrough on the real screen, and gets the panel out of its way. */
@@ -150,6 +151,8 @@ function Body({ id, block }: { id: string; block: AssistantBlock }) {
       );
     case "signature":
       return <SignatureCard id={id} block={block} />;
+    case "email-setup":
+      return <EmailSetupCard id={id} block={block} />;
     case "stats":
       return (
         <dl className="lp-rows">
