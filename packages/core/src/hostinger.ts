@@ -1,5 +1,5 @@
 import { NotImplementedError, UpstreamError } from "./errors";
-import type { Mailer, MailMessage } from "./mail";
+import { retryAfterMs, type Mailer, type MailMessage } from "./mail";
 
 /**
  * The Hostinger Mail API, over fetch.
@@ -20,6 +20,7 @@ export class HostingerError extends Error {
     readonly status: number,
     readonly code: string,
     message: string,
+    readonly retryAfterMs?: number,
   ) {
     super(message);
   }
@@ -69,6 +70,7 @@ export async function hostingerFetch(
       res.status,
       typeof body?.code === "string" ? body.code : `HTTP_${res.status}`,
       typeof body?.error === "string" ? body.error.slice(0, 300) : `Hostinger answered ${res.status}.`,
+      retryAfterMs(res),
     );
   }
   return res;
@@ -172,7 +174,10 @@ export function hostingerMailer(resolve: () => Promise<HostingerSender | null>):
         });
       } catch (err) {
         if (err instanceof HostingerError) {
-          throw new UpstreamError("hostinger", `${err.status} ${err.code} ${err.message}`);
+          throw new UpstreamError("hostinger", `${err.status} ${err.code} ${err.message}`, {
+            status: err.status,
+            retryAfterMs: err.retryAfterMs,
+          });
         }
         throw err;
       }
@@ -216,32 +221,6 @@ export function mailerWithFallback(primary: Mailer, fallback: Mailer): Mailer {
     },
     async send(message) {
       await (await pick(message)).send(message);
-    },
-    async sendBatch(messages) {
-      const viaFallback: MailMessage[] = [];
-      const viaPrimary: MailMessage[] = [];
-      for (const message of messages) {
-        ((await pick(message)) === fallback ? viaFallback : viaPrimary).push(message);
-      }
-      if (viaFallback.length > 0) {
-        if (fallback.sendBatch) await fallback.sendBatch(viaFallback);
-        else for (const message of viaFallback) await fallback.send(message);
-      }
-      // Hostinger has no batch endpoint, so one request per message, in order.
-      let failed = 0;
-      let last: unknown = null;
-      for (const message of viaPrimary) {
-        try {
-          await primary.send(message);
-        } catch (err) {
-          failed += 1;
-          last = err;
-        }
-      }
-      if (failed > 0) {
-        const reason = last instanceof Error ? last.message : String(last);
-        throw new UpstreamError("mail", `${failed} of ${viaPrimary.length} failed: ${reason.slice(0, 200)}`);
-      }
     },
   };
 }

@@ -20,6 +20,7 @@ export {
   audienceAdminRoutes,
   ensureOnList,
   newsletterArticle,
+  newsletterSource,
   recentNewsFor,
   unsubscribe,
   unsubscribeLink,

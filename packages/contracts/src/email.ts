@@ -470,6 +470,8 @@ export interface Newsletter {
   sentAt: number | null;
   sentCount: number;
   failedCount: number;
+  /** How many it was queued for. 0 on a draft and on one sent before the queue existed. */
+  queuedCount: number;
   createdAt: number;
   updatedAt: number;
   createdByName: string;

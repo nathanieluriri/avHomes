@@ -169,13 +169,6 @@ export function signingMailer(inner: Mailer, resolveDb: () => Promise<Db>): Mail
     async send(message) {
       await inner.send(await sign(message));
     },
-    ...(inner.sendBatch
-      ? {
-          async sendBatch(messages: MailMessage[]) {
-            await inner.sendBatch?.(await Promise.all(messages.map(sign)));
-          },
-        }
-      : {}),
   };
 }
 

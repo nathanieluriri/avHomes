@@ -64,6 +64,8 @@ export const COLLECTIONS = {
   pushDevices: "push_devices",
   pushLog: "push_log",
   mailFailures: "mail_failures",
+  /* Email waiting for the provider's limits, and the sends counted against the daily one. */
+  mailQueue: "mail_queue",
   assistantThreads: "assistant_threads",
   assistantMessages: "assistant_messages",
   assistantActions: "assistant_actions",

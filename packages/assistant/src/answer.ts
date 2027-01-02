@@ -1,5 +1,5 @@
 import type { AiBinding } from "@avhomes/core";
-import { ASSISTANT_NAME, hasDomain, type AssistantBlock, type AssistantMessage } from "@avhomes/contracts";
+import { ASSISTANT_NAME, hasDomain, isAdminRole, type AssistantBlock, type AssistantMessage } from "@avhomes/contracts";
 import { ZodError } from "zod";
 import { APP_TOOLS } from "./app-tools";
 import { consoleTools } from "./console-tools";
@@ -63,7 +63,10 @@ const APP_WORDS = `What the words mean:
 - They only see their own record. Nobody else's money, buyers or bank details can be opened here.`;
 
 const SIGNATURE_WORDS = `
-- Email signatures are the one thing you can draw for them. Call change_signature for any change to one. It is a draft: never say it is saved or done, say to press Use this signature if they like it. If they want a change but have not said what, read it, say what it has now, and ask what to change. Mention once if it stops following their profile.`;
+- You can draw email signatures for them. Call change_signature for any change to one. It is a draft: never say it is saved or done, say to press Use this signature if they like it. If they want a change but have not said what, read it, say what it has now, and ask what to change. Mention once if it stops following their profile.`;
+
+const EMAIL_WORDS = `
+- For the site's email sending, call set_up_email. Pass everything they gave you in one call, and test=true when they want a test. It puts a card on their screen with one button. Never say it is saved or sent, say to press the button. If the tool says to ask which mailbox, ask it.`;
 
 const instructions = (scope: ToolScope) => {
   const today = lagosDay(scope.now);
@@ -93,7 +96,7 @@ How to answer:
 - For why questions, check more than one tool and say what changed. Do not invent reasons.
 - Before saying you do not have something, look through all the tools. Ad spend is not recorded here.
 - You can only read. You cannot change, send, approve, pay or save anything, so never say you did. When they want something done, call show_how: it puts a button on their screen. Say what the button does in one sentence, and do not list the steps yourself.
-- Only call show_how when they ask to change or do something, or ask how to. When they ask what is going on or what something means, explain it instead.${scope.app ? "" : SIGNATURE_WORDS}
+- Only call show_how when they ask to change or do something, or ask how to. When they ask what is going on or what something means, explain it instead.${scope.app ? "" : SIGNATURE_WORDS}${!scope.app && isAdminRole(scope.user.role) ? EMAIL_WORDS : ""}
 - For "what should I do" or "what should I fix", call what_needs_me.
 - If a tool says to ask them something, ask that one question instead of guessing.
 - If a tool says their role cannot open something, or that it did not work, say exactly that. Never fill the gap with a guess.
@@ -124,6 +127,8 @@ const shownIn = (b: AssistantBlock): string[] => {
       return b.rows.map((r) => `${r.name}: ${r.value}${r.sub ? ` (${r.sub})` : ""}`);
     case "todo":
       return b.rows.map((r) => `${r.title}: ${r.detail}`);
+    case "email-setup":
+      return b.rows.map((r) => `${r.label}: ${r.value}`);
     case "signature":
       return b.text.split("\n");
     case "days":
@@ -238,10 +243,10 @@ export async function answer(a: {
   /* The tables come straight from the records, so they still answer when the words did not hold up. */
   if (!text) {
     const [first] = blocks;
-    text = !first ? emptyPeriod || "I could not work that one out. Try asking it another way." : first.kind === "signature" ? "Here is the new signature. Press Use this signature if you like it." : first.kind === "guide" ? "Use the button below and I will show you. Nothing changes until you do it yourself." : "Here is what I found.";
+    text = !first ? emptyPeriod || "I could not work that one out. Try asking it another way." : first.kind === "signature" ? "Here is the new signature. Press Use this signature if you like it." : first.kind === "email-setup" ? "It is ready on the card. Nothing changes until you press the button." : first.kind === "guide" ? "Use the button below and I will show you. Nothing changes until you do it yourself." : "Here is what I found.";
   }
   /* Looking into a why can open many tables. The last ones are the ones the answer rests on. */
-  const isCard = (b: AssistantBlock) => b.kind !== "guide" && b.kind !== "todo" && b.kind !== "signature";
+  const isCard = (b: AssistantBlock) => b.kind !== "guide" && b.kind !== "todo" && b.kind !== "signature" && b.kind !== "email-setup";
   const cards = blocks.filter(isCard).slice(-MAX_CARDS);
   return { text, blocks: blocks.filter((b) => !isCard(b) || cards.includes(b)), checked: true };
 }

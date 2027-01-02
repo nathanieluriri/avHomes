@@ -203,6 +203,8 @@ export class UpstreamError extends ApiError {
   constructor(
     readonly service: string,
     readonly detail: string,
+    /** The service's own HTTP status, absent when it never answered. */
+    readonly answer: { status?: number; retryAfterMs?: number } = {},
   ) {
     super(`upstream_failed: ${service}: ${detail}`);
   }

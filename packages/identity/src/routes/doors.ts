@@ -266,6 +266,8 @@ export function passwordRoutes(deps: { mailer: Mailer }): Hono<AppEnv> {
           to: invite.email,
           // The mail console hides this subject from everyone but the owner; keep it on the constant.
           subject: SIGN_IN_CODE_SUBJECT,
+          urgent: true,
+          expiresAt: Date.now() + INVITE_CODE_TTL_MS,
           text: [
             `Your code is ${code}.`,
             "",
@@ -392,6 +394,8 @@ export function passwordRoutes(deps: { mailer: Mailer }): Hono<AppEnv> {
              every message carrying SIGN_IN_CODE_MARKER from anybody but the owner,
              and a reworded subject stops matching it in silence. */
           subject: SIGN_IN_CODE_SUBJECT,
+          urgent: true,
+          expiresAt: Date.now() + RESET_CODE_TTL_MS,
           text: [
             `Your code is ${code}.`,
             "",
